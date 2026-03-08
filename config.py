@@ -22,6 +22,14 @@ class Config:
     REMEMBER_COOKIE_HTTPONLY = True
     REMEMBER_COOKIE_SAMESITE = os.environ.get('REMEMBER_COOKIE_SAMESITE', 'Lax')
     REMEMBER_COOKIE_SECURE = os.environ.get('REMEMBER_COOKIE_SECURE', '1' if ENV == 'production' else '0') == '1'
+
+    # Login CAPTCHA (Google reCAPTCHA v2)
+    RECAPTCHA_SITE_KEY = os.environ.get('RECAPTCHA_SITE_KEY', '6LcKvYMsAAAAAIlQ0pcyIVqk3DysnsbSEI8DQnl_')
+    RECAPTCHA_SECRET_KEY = os.environ.get('RECAPTCHA_SECRET_KEY', '6LcKvYMsAAAAALQ_1sPcYa6_uQfy93clOgKYUkfZ')
+    RECAPTCHA_ENABLED = os.environ.get(
+        'RECAPTCHA_ENABLED',
+        '1' if RECAPTCHA_SITE_KEY and RECAPTCHA_SECRET_KEY else '0'
+    ) == '1'
     
     # Uploads
     UPLOAD_FOLDER = os.path.join(BASE_DIR, 'app', 'static', 'uploads')

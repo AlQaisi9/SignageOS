@@ -33,6 +33,7 @@ create_admin.py
 # OS files
 .DS_Store
 Thumbs.db
+README.md
 
 # Logs
 *.log
