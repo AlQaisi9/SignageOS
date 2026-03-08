@@ -1,0 +1,346 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<div class="container-fluid">
+    
+    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center mb-4 gap-3">
+        <div class="text-center text-sm-start">
+            <h2 class="fw-bold m-0"><i class="fas fa-users-cog text-primary me-2"></i>User Management</h2>
+            <p class="text-muted m-0 small">Control access, roles, and departmental structure.</p>
+        </div>
+
+        <div class="d-flex gap-2 mobile-w-100 justify-content-sm-end">
+            <button class="btn btn-outline-secondary mobile-w-100 text-nowrap" data-bs-toggle="modal" data-bs-target="#deptModal">
+                <i class="fas fa-building me-2"></i> Departments
+            </button>
+            <button class="btn btn-primary shadow-sm mobile-w-100 text-nowrap" data-bs-toggle="modal" data-bs-target="#addUserModal">
+                <i class="fas fa-user-plus me-2"></i> Register User
+            </button>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <div class="col-12 col-sm-6 col-md-4">
+            <div class="card border-0 shadow-sm border-start border-4 border-primary h-100">
+                <div class="card-body py-3">
+                    <div class="d-flex align-items-center">
+                        <div class="flex-shrink-0 me-3">
+                            <div class="bg-primary bg-opacity-10 rounded-circle p-3 text-primary"><i class="fas fa-users fa-lg"></i></div>
+                        </div>
+                        <div>
+                            <div class="fs-4 fw-bold text-dark">{{ users|length }}</div>
+                            <div class="text-muted small fw-bold">TOTAL USERS</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-12 col-sm-6 col-md-4">
+            <div class="card border-0 shadow-sm border-start border-4 border-danger h-100">
+                <div class="card-body py-3">
+                    <div class="d-flex align-items-center">
+                        <div class="flex-shrink-0 me-3">
+                            <div class="bg-danger bg-opacity-10 rounded-circle p-3 text-danger"><i class="fas fa-user-shield fa-lg"></i></div>
+                        </div>
+                        <div>
+                            <div class="fs-4 fw-bold text-dark">{{ users|selectattr('role', 'equalto', 'super_admin')|list|length }}</div>
+                            <div class="text-muted small fw-bold">SUPER ADMINS</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-12 col-sm-6 col-md-4">
+            <div class="card border-0 shadow-sm border-start border-4 border-info h-100">
+                <div class="card-body py-3">
+                    <div class="d-flex align-items-center">
+                        <div class="flex-shrink-0 me-3">
+                            <div class="bg-info bg-opacity-10 rounded-circle p-3 text-info"><i class="fas fa-building fa-lg"></i></div>
+                        </div>
+                        <div>
+                            <div class="fs-4 fw-bold text-dark">{{ departments|length }}</div>
+                            <div class="text-muted small fw-bold">DEPARTMENTS</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body p-2 d-flex flex-column flex-md-row justify-content-between align-items-center gap-2">
+            
+            <div class="input-group input-group-sm search-container">
+                <span class="input-group-text bg-white border-end-0"><i class="fas fa-search text-muted"></i></span>
+                <input type="text" id="userSearch" class="form-control border-start-0" placeholder="Filter users..." onkeyup="filterUsers()">
+            </div>
+
+            <div class="btn-group btn-group-sm mobile-w-100 d-flex" role="group">
+                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+            </div>
+        </div>
+    </div>
+
+    <div id="gridView" class="row g-4 user-container">
+        {% for u in users %}
+        <div class="col-12 col-sm-6 col-lg-4 col-xl-3 user-item" data-name="{{ u.username|lower }}">
+            <div class="card h-100 border-0 shadow-sm hover-lift">
+                <div class="card-body text-center py-4">
+                    <div class="mx-auto mb-3 d-flex align-items-center justify-content-center rounded-circle text-white fw-bold fs-4 shadow-sm" 
+                         style="width: 70px; height: 70px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);">
+                        {{ u.username[:2]|upper }}
+                    </div>
+                    
+                    <h5 class="fw-bold text-dark mb-1">{{ u.username }}</h5>
+                    <div class="mb-3">
+                        {% if u.role == 'super_admin' %}
+                            <span class="badge bg-danger bg-opacity-10 text-danger border border-danger px-2"><i class="fas fa-crown me-1"></i> Super Admin</span>
+                        {% elif u.role == 'dept_admin' %}
+                            <span class="badge bg-primary bg-opacity-10 text-primary border border-primary px-2"><i class="fas fa-user-tie me-1"></i> Admin</span>
+                        {% else %}
+                            <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary px-2"><i class="fas fa-user me-1"></i> User</span>
+                        {% endif %}
+                    </div>
+
+                    <div class="bg-light rounded p-2 mb-3">
+                        <small class="text-muted d-block text-truncate">
+                            <i class="fas fa-building me-1"></i> {{ u.department.name if u.department else 'No Department' }}
+                        </small>
+                    </div>
+
+                    <div class="d-flex justify-content-center gap-2">
+                        <button class="btn btn-sm btn-outline-secondary" onclick="openEditUser({{ u.id }}, '{{ u.username }}', '{{ u.role }}', '{{ u.department_id }}')">
+                            <i class="fas fa-pen"></i> Edit
+                        </button>
+                        {% if u.id != current_user.id %}
+                        <form action="{{ url_for('main.delete_user', id=u.id) }}" method="POST" onsubmit="return confirm('Delete this user?');">
+                            <button class="btn btn-sm btn-outline-danger"><i class="fas fa-trash-alt"></i></button>
+                        </form>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div id="listView" class="card border-0 shadow-sm d-none user-container">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>User</th>
+                        <th>Role</th>
+                        <th>Department</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for u in users %}
+                    <tr class="user-item" data-name="{{ u.username|lower }}">
+                        <td>
+                            <div class="d-flex align-items-center">
+                                <div class="rounded-circle bg-secondary text-white d-flex align-items-center justify-content-center me-2 small fw-bold" style="width: 32px; height: 32px;">
+                                    {{ u.username[:1]|upper }}
+                                </div>
+                                <span class="fw-bold">{{ u.username }}</span>
+                            </div>
+                        </td>
+                        <td>
+                            {% if u.role == 'super_admin' %}
+                                <span class="text-danger fw-bold small">Super Admin</span>
+                            {% else %}
+                                <span class="text-dark small">{{ u.role|replace('_', ' ')|title }}</span>
+                            {% endif %}
+                        </td>
+                        <td><span class="badge bg-light text-dark border">{{ u.department.name if u.department else '-' }}</span></td>
+                        <td class="text-end">
+                            <button class="btn btn-sm btn-outline-secondary me-1" onclick="openEditUser({{ u.id }}, '{{ u.username }}', '{{ u.role }}', '{{ u.department_id }}')">
+                                <i class="fas fa-pen"></i>
+                            </button>
+                            {% if u.id != current_user.id %}
+                            <form action="{{ url_for('main.delete_user', id=u.id) }}" method="POST" class="d-inline" onsubmit="return confirm('Delete?');">
+                                <button class="btn btn-sm btn-outline-danger"><i class="fas fa-trash-alt"></i></button>
+                            </form>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+</div>
+
+<div class="modal fade" id="addUserModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <form action="{{ url_for('main.add_user') }}" method="POST" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Register User</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label">Username</label>
+                    <input type="text" name="username" class="form-control" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Password</label>
+                    <input type="password" name="password" class="form-control" required>
+                </div>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label">Role</label>
+                        <select name="role" class="form-select">
+                            <option value="uploader">Uploader (Standard)</option>
+                            <option value="dept_admin">Dept Admin</option>
+                            <option value="super_admin">Super Admin</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label">Department</label>
+                        <select name="department_id" class="form-select">
+                            <option value="">(None)</option>
+                            {% for d in departments %}
+                                <option value="{{ d.id }}">{{ d.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-primary w-100">Create Account</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="editUserModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <form id="editUserForm" method="POST" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Edit User</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label">Username</label>
+                    <input type="text" name="username" id="editUsername" class="form-control" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">New Password <span class="text-muted small fw-normal">(Leave blank to keep current)</span></label>
+                    <input type="password" name="password" class="form-control" placeholder="••••••">
+                </div>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label">Role</label>
+                        <select name="role" id="editRole" class="form-select">
+                            <option value="uploader">Uploader</option>
+                            <option value="dept_admin">Dept Admin</option>
+                            <option value="super_admin">Super Admin</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label">Department</label>
+                        <select name="department_id" id="editDept" class="form-select">
+                            <option value="">(None)</option>
+                            {% for d in departments %}
+                                <option value="{{ d.id }}">{{ d.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-success w-100">Save Changes</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="deptModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Manage Departments</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <form action="{{ url_for('main.add_department') }}" method="POST" class="input-group mb-4">
+                    <input type="text" name="name" class="form-control" placeholder="New Department Name" required>
+                    <button class="btn btn-primary"><i class="fas fa-plus"></i> Add</button>
+                </form>
+
+                <div class="list-group list-group-flush border rounded overflow-auto" style="max-height: 300px;">
+                    {% for d in departments %}
+                    <div class="list-group-item d-flex justify-content-between align-items-center">
+                        <div>
+                            <span class="fw-bold">{{ d.name }}</span>
+                            <small class="text-muted d-block">{{ d.users|length }} Users</small>
+                        </div>
+                        {% if d.users|length == 0 %}
+                        <form action="{{ url_for('main.delete_department', id=d.id) }}" method="POST">
+                            <button class="btn btn-link text-danger btn-sm p-0"><i class="fas fa-trash-alt"></i></button>
+                        </form>
+                        {% else %}
+                            <i class="fas fa-lock text-muted" title="Cannot delete: Users assigned"></i>
+                        {% endif %}
+                    </div>
+                    {% else %}
+                    <div class="p-3 text-center text-muted">No departments found.</div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // 1. View Switching
+    function switchView(view) {
+        const grid = document.getElementById('gridView');
+        const list = document.getElementById('listView');
+        const btnG = document.getElementById('btnGrid');
+        const btnL = document.getElementById('btnList');
+
+        if (view === 'grid') {
+            grid.classList.remove('d-none'); list.classList.add('d-none');
+            btnG.classList.replace('btn-light', 'btn-secondary'); btnL.classList.replace('btn-secondary', 'btn-light');
+        } else {
+            list.classList.remove('d-none'); grid.classList.add('d-none');
+            btnL.classList.replace('btn-light', 'btn-secondary'); btnG.classList.replace('btn-secondary', 'btn-light');
+        }
+    }
+
+    // 2. Edit User Logic
+    function openEditUser(id, username, role, deptId) {
+        const modal = new bootstrap.Modal(document.getElementById('editUserModal'));
+        const form = document.getElementById('editUserForm');
+        
+        form.action = `/users/update/${id}`;
+        document.getElementById('editUsername').value = username;
+        document.getElementById('editRole').value = role;
+        document.getElementById('editDept').value = (deptId === 'None' || deptId === '') ? "" : deptId;
+        
+        modal.show();
+    }
+
+    // 3. Search Filter
+    function filterUsers() {
+        const input = document.getElementById('userSearch').value.toLowerCase();
+        const items = document.querySelectorAll('.user-item');
+        
+        items.forEach(item => {
+            const name = item.getAttribute('data-name');
+            if (name.includes(input)) {
+                item.classList.remove('d-none');
+            } else {
+                item.classList.add('d-none');
+            }
+        });
+    }
+</script>
+{% endblock %}

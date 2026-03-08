@@ -1,0 +1,662 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container-fluid h-100 d-flex flex-column">
+    
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h2 class="fw-bold m-0"><i class="fas fa-film text-primary me-2"></i>Edit Playlist</h2>
+            <nav aria-label="breadcrumb">
+                <ol class="breadcrumb mb-0 small">
+                    <li class="breadcrumb-item"><a href="{{ url_for('main.playlists_view') }}">Playlists</a></li>
+                    <li class="breadcrumb-item active">{{ playlist.name }}</li>
+                </ol>
+            </nav>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('main.preview_playlist', id=playlist.id) }}" target="_blank" class="btn btn-outline-primary">
+                <i class="fas fa-play me-1"></i> Preview
+            </a>
+            <button id="doneBtn" type="button" class="btn btn-primary">
+                <i class="fas fa-check me-1"></i> Done
+            </button>
+        </div>
+    </div>
+
+    <div class="row flex-grow-1 g-4" style="min-height: 600px;">
+        
+        <div class="col-md-5 d-flex flex-column">
+            <div class="card h-100 border-0 shadow-sm">
+                <div class="card-header bg-white py-3 border-bottom">
+                    <h6 class="fw-bold m-0">Sequence (<span id="itemCount">{{ playlist.items|length }}</span> Items)</h6>
+                </div>
+                <div class="card-body p-0 overflow-auto bg-light" style="max-height: 70vh;">
+                    <div id="playlist-sequence" class="list-group list-group-flush">
+                        {% for item in playlist.items|sort(attribute='item_order') %}
+                        {% set tpl = item_templates.get(item.id) if item_templates else None %}
+                        <div class="list-group-item d-flex align-items-center p-2 draggable-item"
+                             data-id="{{ item.id }}"
+                             data-media-id="{{ item.media_id if item.media_id else '' }}"
+                             data-survey-id="{{ item.survey_id if item.survey_id else '' }}"
+                             data-template-id="{{ tpl.id if tpl else '' }}"
+                             data-item-type="{% if item.survey %}survey{% elif tpl %}template{% elif item.media %}{{ item.media.file_type }}{% else %}image{% endif %}"
+                             data-duration="{{ item.duration }}"
+                             data-start-date="{{ item.start_date.strftime('%Y-%m-%d') if item.start_date else '' }}"
+                             data-end-date="{{ item.end_date.strftime('%Y-%m-%d') if item.end_date else '' }}"
+                             data-start-time="{{ item.start_time.strftime('%H:%M') if item.start_time else '' }}"
+                             data-end-time="{{ item.end_time.strftime('%H:%M') if item.end_time else '' }}"
+                             data-days-of-week="{{ item.days_of_week if item.days_of_week else '0,1,2,3,4,5,6' }}">
+                            <div class="me-3 text-muted cursor-move"><i class="fas fa-grip-vertical"></i></div>
+                            
+                            <div class="me-3 bg-white rounded overflow-hidden position-relative border" style="width: 60px; height: 40px;">
+                                {% if item.survey %}
+                                    <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data={{ url_for('main.public_survey', id=item.survey.id, _external=True) }}" 
+                                         class="w-100 h-100 bg-white" style="object-fit: contain; padding: 2px;">
+                                {% elif tpl %}
+                                    <iframe
+                                        src="{{ url_for('main.render_template_public', id=tpl.id) }}"
+                                        class="w-100 h-100 bg-white"
+                                        style="border: none; pointer-events: none; background: #fff;"
+                                        loading="lazy">
+                                    </iframe>
+                                {% elif item.media %}
+                                    {% if item.media.file_type == 'image' %}
+                                        <img src="{{ r2_domain }}/{{ item.media.filename }}" class="w-100 h-100" style="object-fit: cover;">
+                                    {% elif item.media.file_type == 'video' %}
+                                        <video src="{{ r2_domain }}/{{ item.media.filename }}#t=0.5" class="w-100 h-100 bg-dark" style="object-fit: cover;" preload="metadata"></video>
+                                    {% elif item.media.file_type == 'youtube' %}
+                                        <img src="https://img.youtube.com/vi/{{ item.media.filename }}/default.jpg" class="w-100 h-100" style="object-fit: cover;">
+                                    {% elif item.media.file_type == 'qr' %}
+                                        <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data={{ item.media.filename | urlencode }}" class="w-100 h-100 bg-white" style="object-fit: contain; padding: 2px;">
+                                    {% else %}
+                                        <div class="d-flex align-items-center justify-content-center h-100 text-info"><i class="fas fa-globe"></i></div>
+                                    {% endif %}
+                                {% endif %}
+                            </div>
+                            
+                            <div class="flex-grow-1" style="min-width: 0;">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <h6 class="mb-0 text-truncate small fw-bold">
+                                        {% if item.survey %}
+                                            <i class="fas fa-poll text-success me-1"></i> {{ item.survey.title }}
+                                        {% elif tpl %}
+                                            <i class="fas fa-object-group text-warning me-1"></i> {{ tpl.name }}
+                                        {% else %}
+                                            {{ item.media.name }}
+                                        {% endif %}
+                                    </h6>
+                                    
+                                    {% if item.start_time or item.end_time or item.days_of_week != "0,1,2,3,4,5,6" %}
+                                        <span class="badge bg-warning text-dark" style="font-size: 0.6rem;"><i class="far fa-clock"></i> Scheduled</span>
+                                    {% endif %}
+                                </div>
+                            
+                                <small class="text-muted">
+                                    {% if item.duration == -1 %}
+                                        <i class="fas fa-infinity me-1"></i> Forever
+                                    {% elif item.media and item.media.file_type in ['video', 'youtube'] %}
+                                        <i class="fas fa-play-circle me-1"></i> Full
+                                    {% elif tpl %}
+                                        {{ item.duration }}s
+                                    {% else %}
+                                        {{ item.duration }}s
+                                    {% endif %}
+                                </small>
+                            </div>
+                            
+                            <div class="d-flex flex-column ms-2">
+                                <button type="button" class="btn btn-link text-primary btn-sm p-0 edit-item-btn" title="Edit settings">
+                                    <i class="fas fa-pen"></i>
+                                </button>
+                                <button type="button" class="btn btn-link text-danger btn-sm p-0 remove-item-btn" title="Remove from draft">
+                                    <i class="fas fa-times"></i>
+                                </button>
+                            </div>
+                        </div>
+                        {% else %}
+                        <div class="text-center py-5 text-muted">
+                            <i class="fas fa-arrow-right fa-2x mb-3"></i>
+                            <p>Drag items from the library here<br>or click "Add" on items.</p>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-7 d-flex flex-column">
+            <div class="card h-100 border-0 shadow-sm">
+                <div class="card-header bg-white p-2 d-flex justify-content-between align-items-center">
+                    <ul class="nav nav-pills nav-sm" id="mediaTabs">
+                        <li class="nav-item"><a class="nav-link active py-1 px-2 small" data-filter="all" href="#">All</a></li>
+                        <li class="nav-item"><a class="nav-link py-1 px-2 small" data-filter="image" href="#">Images</a></li>
+                        <li class="nav-item"><a class="nav-link py-1 px-2 small" data-filter="video" href="#">Videos</a></li>
+                        <li class="nav-item"><a class="nav-link py-1 px-2 small" data-filter="youtube" href="#">YouTube</a></li>
+                        <li class="nav-item"><a class="nav-link py-1 px-2 small" data-filter="qr" href="#">QR</a></li>
+                        <li class="nav-item"><a class="nav-link py-1 px-2 small fw-bold text-success" data-filter="survey" href="#"><i class="fas fa-poll me-1"></i>Surveys</a></li>
+                        <li class="nav-item"><a class="nav-link py-1 px-2 small fw-bold text-warning" data-filter="template" href="#"><i class="fas fa-object-group me-1"></i>Templates</a></li>
+                        <li class="nav-item"><a class="nav-link py-1 px-2 small" data-filter="web" href="#">Web</a></li>
+                    </ul>
+                    <input type="text" id="mediaSearch" class="form-control form-control-sm w-25" placeholder="Search...">
+                </div>
+                
+                <div class="card-body overflow-auto bg-white p-3" style="max-height: 70vh;">
+                    <div class="row g-2" id="mediaGrid">
+                        {% for t in templates %}
+                        <div class="col-6 col-lg-4 media-card" data-type="template" data-name="{{ t.name|lower }}" data-id="{{ t.id }}">
+                            <div class="card h-100 border hover-border-warning">
+                                <div class="ratio ratio-16x9 bg-white border-bottom d-flex align-items-center justify-content-center p-0 overflow-hidden">
+                                    <iframe
+                                        src="{{ url_for('main.render_template_public', id=t.id) }}"
+                                        style="width: 100%; height: 100%; border: none; pointer-events: none; background: #fff;"
+                                        loading="lazy">
+                                    </iframe>
+                                    <div class="position-absolute top-0 end-0 p-1">
+                                        <span class="badge bg-warning text-dark shadow-sm">Template</span>
+                                    </div>
+                                </div>
+                                <div class="card-body p-2 d-flex justify-content-between align-items-center">
+                                    <div class="text-truncate small fw-bold me-2" title="{{ t.name }}">{{ t.name }}</div>
+                                    <button class="btn btn-warning btn-sm py-0 px-2" onclick="addTemplateToPlaylist({{ t.id }})">
+                                        <i class="fas fa-plus"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        {% endfor %}
+                        
+                        {% for s in surveys %}
+                        <div class="col-6 col-lg-4 media-card" data-type="survey" data-name="{{ s.title|lower }}" data-id="{{ s.id }}">
+                            <div class="card h-100 border hover-border-success">
+                                <div class="ratio ratio-16x9 bg-light border-bottom d-flex align-items-center justify-content-center p-3">
+                                    <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data={{ url_for('main.public_survey', id=s.id, _external=True) }}" style="object-fit: contain; width: 100%; height: 100%;">
+                                    <div class="position-absolute top-0 end-0 p-1">
+                                        <span class="badge bg-success shadow-sm">Survey</span>
+                                    </div>
+                                </div>
+                                <div class="card-body p-2 d-flex justify-content-between align-items-center">
+                                    <div class="text-truncate small fw-bold me-2" title="{{ s.title }}">{{ s.title }}</div>
+                                    <button class="btn btn-success btn-sm py-0 px-2" onclick="addSurveyToPlaylist({{ s.id }})">
+                                        <i class="fas fa-plus"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        {% endfor %}
+
+                        {% for m in media %}
+                        {% if not m.name.startswith('SurveyQR:') %}
+                        <div class="col-6 col-lg-4 media-card" data-type="{{ m.file_type }}" data-name="{{ m.name|lower }}" data-id="{{ m.id }}">
+                            <div class="card h-100 border hover-border-primary">
+                                <div class="ratio ratio-16x9 bg-light border-bottom">
+                                    {% if m.file_type == 'image' %}
+                                        <img src="{{ r2_domain }}/{{ m.filename }}" style="object-fit: cover;">
+                                    {% elif m.file_type == 'video' %}
+                                        <video src="{{ r2_domain }}/{{ m.filename }}#t=0.5" class="w-100 h-100 bg-dark" style="object-fit: cover;" preload="metadata" onmouseover="this.play()" onmouseout="this.pause(); this.currentTime=0;"></video>
+                                        <div class="position-absolute top-0 end-0 p-1 pointer-events-none"><i class="fas fa-video text-white drop-shadow"></i></div>
+                                    {% elif m.file_type == 'youtube' %}
+                                        <img src="https://img.youtube.com/vi/{{ m.filename }}/mqdefault.jpg" style="object-fit: cover;">
+                                        <div class="position-absolute top-0 end-0 p-2 pointer-events-none"><div class="bg-white rounded-circle d-flex align-items-center justify-content-center shadow-sm" style="width: 24px; height: 24px;"><i class="fab fa-youtube text-danger" style="font-size: 14px;"></i></div></div>
+                                    {% elif m.file_type == 'qr' %}
+                                        <img src="https://api.qrserver.com/v1/create-qr-code/?size=350x350&data={{ m.filename | urlencode }}" style="object-fit: contain; background: #fff;">
+                                        <div class="position-absolute top-0 end-0 p-2 pointer-events-none"><div class="bg-dark rounded d-flex align-items-center justify-content-center shadow-sm" style="width: 24px; height: 24px;"><i class="fas fa-qrcode text-white" style="font-size: 12px;"></i></div></div>
+                                    {% else %}
+                                        <div class="d-flex align-items-center justify-content-center h-100 text-info"><i class="fas fa-globe fa-2x"></i></div>
+                                    {% endif %}
+                                </div>
+                                <div class="card-body p-2 d-flex justify-content-between align-items-center">
+                                    <div class="text-truncate small fw-bold me-2" style="max-width: 100px;" title="{{ m.name }}">{{ m.name }}</div>
+                                    <button class="btn btn-primary btn-sm py-0 px-2" onclick="addToPlaylist({{ m.id }}, '{{ m.file_type }}')">
+                                        <i class="fas fa-plus"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        {% endif %}
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="durationModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered"> <div class="modal-content">
+            <div class="modal-header border-0 pb-0"><h6 class="modal-title fw-bold" id="durationModalTitle">Add Item Settings</h6></div>
+            <div class="modal-body">
+                
+                <div class="p-3 bg-light rounded mb-3">
+                    <div id="durationInputGroup">
+                        <label class="form-label small text-muted fw-bold">DURATION (SECONDS)</label>
+                        <input type="number" id="modalDuration" class="form-control form-control-lg text-center fw-bold" value="15" min="1">
+                    </div>
+
+                    <div id="videoMessage" class="d-none text-center">
+                        <i class="fas fa-play-circle text-primary mb-1"></i>
+                        <span class="small fw-bold ms-1">Plays Full Duration</span>
+                    </div>
+
+                    <div id="foreverGroup" class="form-check mt-2 d-none">
+                        <input class="form-check-input" type="checkbox" id="foreverCheck" onchange="toggleForever()">
+                        <label class="form-check-label small" for="foreverCheck">Play forever (No Loop)</label>
+                    </div>
+                </div>
+
+                <h6 class="fw-bold text-primary mb-2"><i class="far fa-calendar-alt me-2"></i>Schedule (Optional)</h6>
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="small text-muted">Start Date</label>
+                        <input type="date" id="modalStartDate" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-6">
+                        <label class="small text-muted">End Date</label>
+                        <input type="date" id="modalEndDate" class="form-control form-control-sm">
+                    </div>
+                </div>
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="small text-muted">Start Time</label>
+                        <input type="time" id="modalStartTime" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-6">
+                        <label class="small text-muted">End Time</label>
+                        <input type="time" id="modalEndTime" class="form-control form-control-sm">
+                    </div>
+                </div>
+                
+                <div class="mb-2">
+                    <label class="small text-muted d-block">Active Days</label>
+                    <div class="btn-group w-100" role="group" id="scheduleDays">
+                        {% set days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] %}
+                        {% for i in range(7) %}
+                        <input type="checkbox" class="btn-check" value="{{ i }}" id="day{{ i }}" checked>
+                        <label class="btn btn-outline-secondary btn-sm py-0" for="day{{ i }}">{{ days[i][:1] }}</label>
+                        {% endfor %}
+                    </div>
+                </div>
+
+            </div>
+            <div class="modal-footer border-0 pt-0">
+                <button type="button" class="btn btn-primary w-100" id="durationModalConfirmBtn" onclick="confirmAdd()">Add to Playlist</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
+
+<script>
+    const playlistId = {{ playlist.id }};
+    let selectedMediaId = null;
+    let selectedSurveyId = null;
+    let selectedTemplateId = null;
+    let selectedType = null;
+    let editingItemElement = null;
+    let hasUnsavedChanges = false;
+    let isSaving = false;
+
+    // 1. Filter Logic
+    const filters = document.querySelectorAll('#mediaTabs .nav-link');
+    const searchInput = document.getElementById('mediaSearch');
+    
+    function filterMedia() {
+        const type = document.querySelector('#mediaTabs .active').dataset.filter;
+        const query = searchInput.value.toLowerCase();
+        document.querySelectorAll('.media-card').forEach(card => {
+            const cardType = card.dataset.type;
+            const cardName = card.dataset.name;
+            const typeMatch = (type === 'all' || cardType === type);
+            const nameMatch = cardName.includes(query);
+            card.style.display = (typeMatch && nameMatch) ? '' : 'none';
+        });
+    }
+
+    filters.forEach(f => f.addEventListener('click', (e) => {
+        e.preventDefault();
+        filters.forEach(el => el.classList.remove('active'));
+        e.target.classList.add('active');
+        filterMedia();
+    }));
+    searchInput.addEventListener('keyup', filterMedia);
+
+    // 2. Add Logic
+    function addToPlaylist(id, type) {
+        editingItemElement = null;
+        selectedMediaId = id;
+        selectedSurveyId = null;
+        selectedTemplateId = null;
+        selectedType = type;
+        showDurationModal();
+    }
+
+    function addSurveyToPlaylist(id) {
+        editingItemElement = null;
+        selectedSurveyId = id;
+        selectedMediaId = null;
+        selectedTemplateId = null;
+        selectedType = 'survey'; 
+        showDurationModal();
+    }
+
+    function addTemplateToPlaylist(id) {
+        editingItemElement = null;
+        selectedTemplateId = id;
+        selectedSurveyId = null;
+        selectedMediaId = null;
+        selectedType = 'template';
+        showDurationModal();
+    }
+
+    function setDurationModalMode(isEdit) {
+        document.getElementById('durationModalTitle').innerText = isEdit ? 'Update Item Settings' : 'Add Item Settings';
+        document.getElementById('durationModalConfirmBtn').innerText = isEdit ? 'Update Settings' : 'Add to Playlist';
+    }
+
+    function showDurationModal(options = {}) {
+        const row = options.row || null;
+        const isEdit = !!row;
+        setDurationModalMode(isEdit);
+
+        // Reset UI
+        document.getElementById('modalDuration').value = 15;
+        document.getElementById('modalDuration').disabled = false;
+        document.getElementById('foreverCheck').checked = false;
+        
+        // Reset Schedule Inputs
+        document.getElementById('modalStartDate').value = "";
+        document.getElementById('modalEndDate').value = "";
+        document.getElementById('modalStartTime').value = "";
+        document.getElementById('modalEndTime').value = "";
+        // Reset Days (Check all)
+        document.querySelectorAll('#scheduleDays input').forEach(cb => cb.checked = true);
+
+        const durGroup = document.getElementById('durationInputGroup');
+        const vidMsg = document.getElementById('videoMessage');
+        const foreverGroup = document.getElementById('foreverGroup');
+
+        if (row) {
+            selectedType = row.dataset.itemType || 'image';
+            selectedMediaId = row.dataset.mediaId || null;
+            selectedSurveyId = row.dataset.surveyId || null;
+            selectedTemplateId = row.dataset.templateId || null;
+        }
+
+        if (selectedType === 'video' || selectedType === 'youtube') {
+            durGroup.classList.add('d-none');
+            foreverGroup.classList.add('d-none');
+            vidMsg.classList.remove('d-none');
+        } else if (selectedType === 'web' || selectedType === 'survey' || selectedType === 'template') {
+            durGroup.classList.remove('d-none');
+            vidMsg.classList.add('d-none');
+            foreverGroup.classList.remove('d-none');
+
+            // Auto-select 'Forever' for Surveys and Web
+            if (selectedType === 'survey' || selectedType === 'web' || selectedType === 'template') {
+                document.getElementById('foreverCheck').checked = true;
+                toggleForever(); // Disables the input
+            }
+        } else {
+            durGroup.classList.remove('d-none');
+            vidMsg.classList.add('d-none');
+            foreverGroup.classList.add('d-none');
+        }
+
+        if (row) {
+            const durationValue = parseInt(row.dataset.duration || '15', 10);
+            const startDate = row.dataset.startDate || '';
+            const endDate = row.dataset.endDate || '';
+            const startTime = row.dataset.startTime || '';
+            const endTime = row.dataset.endTime || '';
+            const days = (row.dataset.daysOfWeek || '0,1,2,3,4,5,6').split(',');
+
+            if (durationValue === -1 && (selectedType === 'web' || selectedType === 'survey' || selectedType === 'template')) {
+                document.getElementById('foreverCheck').checked = true;
+                toggleForever();
+            } else if (selectedType !== 'video' && selectedType !== 'youtube') {
+                document.getElementById('modalDuration').value = durationValue > 0 ? durationValue : 15;
+            }
+
+            document.getElementById('modalStartDate').value = startDate;
+            document.getElementById('modalEndDate').value = endDate;
+            document.getElementById('modalStartTime').value = startTime;
+            document.getElementById('modalEndTime').value = endTime;
+            document.querySelectorAll('#scheduleDays input').forEach(cb => {
+                cb.checked = days.includes(cb.value);
+            });
+        }
+
+        const modal = new bootstrap.Modal(document.getElementById('durationModal'));
+        modal.show();
+    }
+
+    function toggleForever() {
+        const check = document.getElementById('foreverCheck');
+        const input = document.getElementById('modalDuration');
+        if (check.checked) {
+            input.disabled = true;
+            input.value = "";
+        } else {
+            input.disabled = false;
+            input.value = 15;
+        }
+    }
+
+    function confirmAdd() {
+        const input = document.getElementById('modalDuration');
+        const foreverCheck = document.getElementById('foreverCheck');
+        let finalDuration = input.value;
+
+        if (selectedType === 'video' || selectedType === 'youtube') {
+            finalDuration = 0; 
+        } else if ((selectedType === 'web' || selectedType === 'survey' || selectedType === 'template') && foreverCheck.checked) {
+            finalDuration = -1;
+        }
+
+        const selectedDays = Array.from(document.querySelectorAll('#scheduleDays input:checked')).map(cb => cb.value);
+        const daysStr = selectedDays.length ? selectedDays.join(',') : "0,1,2,3,4,5,6";
+        const startDate = document.getElementById('modalStartDate').value || '';
+        const endDate = document.getElementById('modalEndDate').value || '';
+        const startTime = document.getElementById('modalStartTime').value || '';
+        const endTime = document.getElementById('modalEndTime').value || '';
+
+        const payload = {
+            media_id: selectedMediaId,
+            survey_id: selectedSurveyId,
+            template_id: selectedTemplateId,
+            type: selectedType,
+            duration: parseInt(finalDuration || 10),
+            start_date: startDate,
+            end_date: endDate,
+            start_time: startTime,
+            end_time: endTime,
+            days_of_week: daysStr
+        };
+
+        if (editingItemElement) {
+            updateDraftItem(editingItemElement, payload);
+        } else {
+            appendDraftItem(payload);
+        }
+
+        bootstrap.Modal.getInstance(document.getElementById('durationModal')).hide();
+        editingItemElement = null;
+    }
+
+    function getCardTitle(type, id) {
+        const card = document.querySelector(`.media-card[data-type="${type}"][data-id="${id}"]`);
+        if (!card) return 'Untitled';
+        const titleNode = card.querySelector('.card-body .text-truncate');
+        return titleNode ? titleNode.textContent.trim() : 'Untitled';
+    }
+
+    function buildTitleHtml(item) {
+        if (item.survey_id) return `<i class="fas fa-poll text-success me-1"></i> ${getCardTitle('survey', item.survey_id)}`;
+        if (item.template_id) return `<i class="fas fa-object-group text-warning me-1"></i> ${getCardTitle('template', item.template_id)}`;
+        const mediaType = item.type || 'all';
+        const icon = mediaType === 'video' ? 'fa-video' : mediaType === 'youtube' ? 'fa-youtube' : mediaType === 'qr' ? 'fa-qrcode' : mediaType === 'web' ? 'fa-globe' : 'fa-image';
+        return `<i class="fas ${icon} text-primary me-1"></i> ${getCardTitle(mediaType, item.media_id)}`;
+    }
+
+    function buildDurationText(item) {
+        if (parseInt(item.duration, 10) === -1) return '<i class="fas fa-infinity me-1"></i> Forever';
+        if (item.type === 'video' || item.type === 'youtube') return '<i class="fas fa-play-circle me-1"></i> Full';
+        return `${item.duration}s`;
+    }
+
+    function appendDraftItem(item) {
+        const list = document.getElementById('playlist-sequence');
+        const emptyState = list.querySelector('.text-center.py-5.text-muted');
+        if (emptyState) emptyState.remove();
+
+        const isScheduled = item.start_time || item.end_time || (item.days_of_week && item.days_of_week !== "0,1,2,3,4,5,6");
+        const row = document.createElement('div');
+        row.className = 'list-group-item d-flex align-items-center p-2 draggable-item';
+        row.dataset.id = `draft-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+        row.dataset.mediaId = item.media_id || '';
+        row.dataset.surveyId = item.survey_id || '';
+        row.dataset.templateId = item.template_id || '';
+        row.dataset.itemType = item.type || 'image';
+        row.dataset.duration = item.duration;
+        row.dataset.startDate = item.start_date || '';
+        row.dataset.endDate = item.end_date || '';
+        row.dataset.startTime = item.start_time || '';
+        row.dataset.endTime = item.end_time || '';
+        row.dataset.daysOfWeek = item.days_of_week || "0,1,2,3,4,5,6";
+
+        row.innerHTML = `
+            <div class="me-3 text-muted cursor-move"><i class="fas fa-grip-vertical"></i></div>
+            <div class="me-3 bg-white rounded overflow-hidden position-relative border d-flex align-items-center justify-content-center" style="width: 60px; height: 40px;">
+                <i class="fas fa-layer-group text-muted"></i>
+            </div>
+            <div class="flex-grow-1" style="min-width: 0;">
+                <div class="d-flex justify-content-between align-items-center">
+                    <h6 class="mb-0 text-truncate small fw-bold">${buildTitleHtml(item)}</h6>
+                    ${isScheduled ? '<span class="badge bg-warning text-dark" style="font-size: 0.6rem;"><i class="far fa-clock"></i> Scheduled</span>' : ''}
+                </div>
+                <small class="text-muted">${buildDurationText(item)}</small>
+            </div>
+            <div class="d-flex flex-column ms-2">
+                <button type="button" class="btn btn-link text-primary btn-sm p-0 edit-item-btn" title="Edit settings">
+                    <i class="fas fa-pen"></i>
+                </button>
+                <button type="button" class="btn btn-link text-danger btn-sm p-0 remove-item-btn" title="Remove from draft">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+        `;
+
+        list.appendChild(row);
+        document.getElementById('itemCount').innerText = document.querySelectorAll('.draggable-item').length;
+        hasUnsavedChanges = true;
+    }
+
+    function updateDraftItem(row, item) {
+        row.dataset.duration = item.duration;
+        row.dataset.startDate = item.start_date || '';
+        row.dataset.endDate = item.end_date || '';
+        row.dataset.startTime = item.start_time || '';
+        row.dataset.endTime = item.end_time || '';
+        row.dataset.daysOfWeek = item.days_of_week || "0,1,2,3,4,5,6";
+
+        const isScheduled = item.start_time || item.end_time || (item.days_of_week && item.days_of_week !== "0,1,2,3,4,5,6");
+        const durationEl = row.querySelector('small.text-muted');
+        if (durationEl) durationEl.innerHTML = buildDurationText(item);
+
+        let scheduleBadge = row.querySelector('.badge.bg-warning.text-dark');
+        if (isScheduled && !scheduleBadge) {
+            const titleWrap = row.querySelector('.d-flex.justify-content-between.align-items-center');
+            if (titleWrap) {
+                scheduleBadge = document.createElement('span');
+                scheduleBadge.className = 'badge bg-warning text-dark';
+                scheduleBadge.style.fontSize = '0.6rem';
+                scheduleBadge.innerHTML = '<i class="far fa-clock"></i> Scheduled';
+                titleWrap.appendChild(scheduleBadge);
+            }
+        } else if (!isScheduled && scheduleBadge) {
+            scheduleBadge.remove();
+        }
+
+        hasUnsavedChanges = true;
+    }
+
+    function serializeDraftItems() {
+        return Array.from(document.querySelectorAll('.draggable-item')).map((el) => ({
+            media_id: el.dataset.mediaId ? parseInt(el.dataset.mediaId, 10) : null,
+            survey_id: el.dataset.surveyId ? parseInt(el.dataset.surveyId, 10) : null,
+            template_id: el.dataset.templateId ? parseInt(el.dataset.templateId, 10) : null,
+            duration: el.dataset.duration ? parseInt(el.dataset.duration, 10) : 10,
+            start_date: el.dataset.startDate || '',
+            end_date: el.dataset.endDate || '',
+            start_time: el.dataset.startTime || '',
+            end_time: el.dataset.endTime || '',
+            days_of_week: el.dataset.daysOfWeek || "0,1,2,3,4,5,6"
+        }));
+    }
+
+    async function saveDraftAndExit() {
+        try {
+            isSaving = true;
+            const items = serializeDraftItems();
+            const response = await fetch(`/playlist/save/${playlistId}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ items })
+            });
+            const result = await response.json();
+            if (!response.ok || result.status !== 'success') {
+                throw new Error(result.message || 'Failed to save playlist');
+            }
+            hasUnsavedChanges = false;
+            window.location.href = "{{ url_for('main.playlists_view') }}";
+        } catch (err) {
+            isSaving = false;
+            alert('Could not save playlist changes. Please try again.');
+        }
+    }
+
+    document.getElementById('playlist-sequence').addEventListener('click', (e) => {
+        const editBtn = e.target.closest('.edit-item-btn');
+        if (editBtn) {
+            const row = editBtn.closest('.draggable-item');
+            if (row) {
+                editingItemElement = row;
+                showDurationModal({ row });
+            }
+            return;
+        }
+
+        const btn = e.target.closest('.remove-item-btn');
+        if (!btn) return;
+        const row = btn.closest('.draggable-item');
+        if (row) row.remove();
+        document.getElementById('itemCount').innerText = document.querySelectorAll('.draggable-item').length;
+        hasUnsavedChanges = true;
+    });
+
+    document.getElementById('doneBtn').addEventListener('click', saveDraftAndExit);
+
+    window.addEventListener('beforeunload', (e) => {
+        if (!hasUnsavedChanges || isSaving) return;
+        e.preventDefault();
+        e.returnValue = 'You have unsaved playlist changes. Leave without saving?';
+    });
+
+    new Sortable(document.getElementById('playlist-sequence'), {
+        animation: 150,
+        handle: '.cursor-move',
+        ghostClass: 'bg-light',
+        onEnd: function (evt) {
+            hasUnsavedChanges = true;
+        }
+    });
+</script>
+
+<style>
+    .cursor-move { cursor: grab; }
+    .cursor-move:active { cursor: grabbing; }
+    .hover-border-primary:hover { border-color: #0d6efd !important; box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15) !important; }
+    .hover-border-success:hover { border-color: #198754 !important; box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15) !important; }
+    .hover-border-warning:hover { border-color: #ffc107 !important; box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15) !important; }
+</style>
+{% endblock %}

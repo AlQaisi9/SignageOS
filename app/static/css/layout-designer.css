@@ -1,0 +1,59 @@
+/* Layout Designer Canvas & Zones */
+.draggable-zone { 
+    cursor: grab; 
+    touch-action: none; /* Disable browser zoom/scroll */
+}
+.draggable-zone:active { 
+    cursor: grabbing; 
+}
+
+/* Resize Handles - Optimized for Touch */
+.resize-handle {
+    width: 20px !important;
+    height: 20px !important;
+    background-color: #fff !important;
+    border: 2px solid #0d6efd !important;
+    position: absolute;
+    z-index: 9999 !important; /* Super high Z-index */
+    border-radius: 50%;
+    display: none; /* JS toggles this to block */
+    pointer-events: auto !important; /* Crucial for clicking */
+    box-shadow: 0 0 5px rgba(0,0,0,0.5);
+}
+
+/* Cursor positions */
+.handle-nw { top: -10px; left: -10px; cursor: nw-resize; }
+.handle-ne { top: -10px; right: -10px; cursor: ne-resize; }
+.handle-sw { bottom: -10px; left: -10px; cursor: sw-resize; }
+.handle-se { bottom: -10px; right: -10px; cursor: se-resize; }
+
+/* Ensure the zone captures clicks but handles sit on top */
+.draggable-zone {
+    touch-action: none;
+    user-select: none;
+}
+/* Modal Tweaks for Mobile */
+@media (max-width: 991px) {
+    .modal-fullscreen-lg-down {
+        width: 100vw;
+        max-width: none;
+        height: 100%;
+        margin: 0;
+        padding: 0 !important;
+    }
+    .modal-fullscreen-lg-down .modal-content {
+        height: 100%;
+        border: 0;
+        border-radius: 0;
+    }
+    .modal-fullscreen-lg-down .modal-dialog {
+        margin: 0;
+        max-width: none;
+        height: 100%;
+    }
+    .mobile-controls-scroll {
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 80px !important;
+    }
+}

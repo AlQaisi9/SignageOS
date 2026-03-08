@@ -1,0 +1,354 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<div class="container-fluid">
+    
+    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center mb-4 gap-3">
+        <div class="text-center text-sm-start">
+            <h2 class="fw-bold m-0"><i class="fas fa-list-alt text-primary me-2"></i>Playlists</h2>
+            <p class="text-muted m-0 small">Create sequences of content to schedule on your screens.</p>
+        </div>
+
+        <button class="btn btn-primary shadow-sm mobile-w-100" data-bs-toggle="modal" data-bs-target="#createPlaylistModal">
+            <i class="fas fa-plus-circle me-2"></i> New Playlist
+        </button>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm border-start border-4 border-warning h-100">
+                <div class="card-body py-3">
+                    <div class="d-flex flex-column flex-md-row align-items-center text-center text-md-start">
+                        <div class="flex-shrink-0 me-md-3 mb-2 mb-md-0">
+                            <div class="bg-warning bg-opacity-10 rounded-circle p-3 text-warning">
+                                <i class="fas fa-film fa-lg"></i>
+                            </div>
+                        </div>
+                        <div>
+                            <div class="fs-4 fw-bold text-dark">{{ playlists_total if playlists_total is defined else playlists|length }}</div>
+                            <div class="text-muted small fw-bold" style="font-size: 0.65rem;">TOTAL PLAYLISTS</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm border-start border-4 border-info h-100">
+                <div class="card-body py-3">
+                    <div class="d-flex flex-column flex-md-row align-items-center text-center text-md-start">
+                        <div class="flex-shrink-0 me-md-3 mb-2 mb-md-0">
+                            <div class="bg-info bg-opacity-10 rounded-circle p-3 text-info">
+                                <i class="fas fa-photo-video fa-lg"></i>
+                            </div>
+                        </div>
+                        <div>
+                            {% set ns = namespace(count=0) %}
+                            {% for p in playlists %}{% set ns.count = ns.count + p.items|length %}{% endfor %}
+                            <div class="fs-4 fw-bold text-dark">{{ ns.count }}</div>
+                            <div class="text-muted small fw-bold" style="font-size: 0.65rem;">TOTAL CLIPS</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body p-2 d-flex flex-column flex-md-row justify-content-between align-items-center gap-2">
+            
+            <form method="GET" action="{{ url_for('main.playlists_view') }}" class="input-group input-group-sm search-container">
+                <span class="input-group-text bg-white border-end-0"><i class="fas fa-search text-muted"></i></span>
+                <input type="text" name="q" class="form-control border-start-0" placeholder="Search playlists..." value="{{ search_query or '' }}">
+            </form>
+
+            <div class="btn-group btn-group-sm mobile-w-100 d-flex" role="group">
+                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+            </div>
+        </div>
+    </div>
+
+    <div id="gridView" class="row g-3 g-md-4 playlist-container">
+        {% for pl in playlists %}
+        <div class="col-12 col-sm-6 col-lg-4 col-xl-3 playlist-item" data-name="{{ pl.name|lower }}">
+            <div class="card h-100 border-0 shadow-sm hover-lift">
+                
+                <div class="card-header bg-white border-0 pt-3 pb-0">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <h5 class="fw-bold text-dark text-truncate mb-0" style="max-width: 80%;" title="{{ pl.name }}">{{ pl.name }}</h5>
+                        <div class="dropdown">
+                            <button class="btn btn-link text-muted p-2" data-bs-toggle="dropdown"><i class="fas fa-ellipsis-v"></i></button>
+                            <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0">
+                                <li><a class="dropdown-item py-2" href="{{ url_for('main.preview_playlist', id=pl.id) }}" target="_blank"><i class="fas fa-play me-2 text-success"></i>Live Preview</a></li>
+                                <li><a class="dropdown-item py-2" href="{{ url_for('main.manage_playlist', id=pl.id) }}"><i class="fas fa-edit me-2 text-primary"></i>Edit Content</a></li>
+                                <li><a class="dropdown-item py-2" href="#" onclick="openRenameModal({{ pl.id }}, '{{ pl.name }}')"><i class="fas fa-pen me-2 text-secondary"></i>Rename</a></li>
+                                <li><hr class="dropdown-divider"></li>
+                                <li>
+                                    <form action="{{ url_for('main.delete_playlist', id=pl.id) }}" method="POST" onsubmit="return confirm('Delete this playlist? Screens using it will revert to default.');">
+                                        <button class="dropdown-item text-danger py-2"><i class="fas fa-trash-alt me-2"></i>Delete</button>
+                                    </form>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                    <small class="text-muted d-block mt-1 text-truncate" style="font-size: 0.7rem;">
+                        <i class="fas fa-user-tag me-1"></i> {{ pl.creator.username if pl.creator else 'System' }}
+                    </small>
+                    {% set mod = playlist_moderation.get(pl.id) if playlist_moderation else None %}
+                    {% if mod and mod.status == 'pending' %}
+                        <span class="badge bg-warning bg-opacity-10 text-warning border border-warning px-2 py-1 mt-1">
+                            <i class="fas fa-clock me-1"></i> Pending Approval
+                        </span>
+                    {% else %}
+
+                    {% endif %}
+                </div>
+
+                <div class="card-body cursor-pointer" onclick="window.location.href='{{ url_for('main.manage_playlist', id=pl.id) }}'">
+                    <div class="d-flex gap-1 mb-3 overflow-hidden rounded bg-light border p-1" style="height: 60px;">
+                        {% for item in pl.items[:4] %}
+                            {% set tpl = item_templates.get(item.id) if item_templates else None %}
+                            <div class="flex-fill bg-dark rounded overflow-hidden position-relative" style="width: 25%;">
+                                {% if item.survey %}
+                                    <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data={{ url_for('main.public_survey', id=item.survey.id, _external=True) }}" class="w-100 h-100 bg-white" style="object-fit: contain; padding: 2px;">
+                                {% elif tpl %}
+                                    <iframe
+                                        src="{{ url_for('main.render_template_public', id=tpl.id) }}"
+                                        class="w-100 h-100 bg-white"
+                                        style="border: none; pointer-events: none;"
+                                        loading="lazy">
+                                    </iframe>
+                                {% elif item.media.file_type == 'image' %}
+                                    <img src="{{ r2_domain }}/{{ item.media.filename }}" class="w-100 h-100" style="object-fit: cover; opacity: 0.8;">
+                                {% elif item.media.file_type == 'youtube' %}
+                                    <img src="https://img.youtube.com/vi/{{ item.media.filename }}/default.jpg" class="w-100 h-100" style="object-fit: cover; opacity: 0.8;">
+                                {% elif item.media.file_type == 'qr' %}
+                                    <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data={{ item.media.filename | urlencode }}" class="w-100 h-100 bg-white" style="object-fit: contain; padding: 2px;">
+                                {% elif item.media.file_type == 'video' %}
+                                    <video src="{{ r2_domain }}/{{ item.media.filename }}#t=0.5" class="w-100 h-100" style="object-fit: cover; opacity: 0.8;" preload="metadata" muted playsinline></video>
+                                {% else %}
+                                    <div class="d-flex align-items-center justify-content-center h-100 text-white bg-info"><i class="fas fa-globe fa-xs"></i></div>
+                                {% endif %}
+                            </div>
+                        {% else %}
+                            <div class="w-100 d-flex align-items-center justify-content-center text-muted small">
+                                <i class="fas fa-plus-circle me-1"></i> Empty
+                            </div>
+                        {% endfor %}
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-center text-muted small">
+                        <span><i class="fas fa-layer-group me-1"></i> {{ pl.items|length }} Items</span>
+                        {% set ns = namespace(total_sec=0, has_infinite=false) %}
+                        {% for item in pl.items %}
+                            {% if item.duration == -1 %}
+                                {% set ns.has_infinite = true %}
+                            {% else %}
+                                {% set ns.total_sec = ns.total_sec + item.duration %}
+                            {% endif %}
+                        {% endfor %}
+                        <span><i class="far fa-clock me-1"></i> 
+                            {% if ns.has_infinite %}
+                                <i class="fas fa-infinity" title="Unlimited"></i>
+                            {% elif ns.total_sec > 60 %}
+                                {{ (ns.total_sec / 60)|int }}m {{ ns.total_sec % 60 }}s
+                            {% else %}
+                                {{ ns.total_sec }}s
+                            {% endif %}
+                        </span>
+                    </div>
+                </div>
+
+                <div class="card-footer bg-light border-0 py-2 d-flex justify-content-between align-items-center">
+                    <small class="text-muted">Assigned to:</small>
+                    <div>
+                        {% if pl.screens %}
+                            <span class="badge bg-white text-dark border me-1" title="Screens"><i class="fas fa-desktop"></i> {{ pl.screens|length }}</span>
+                        {% endif %}
+                        {% if pl.groups %}
+                            <span class="badge bg-white text-dark border" title="Groups"><i class="fas fa-object-group"></i> {{ pl.groups|length }}</span>
+                        {% endif %}
+                        {% if not pl.screens and not pl.groups %}
+                            <span class="badge bg-transparent text-muted fw-normal">Unused</span>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% else %}
+        <div class="col-12 text-center py-5">
+            <i class="fas fa-film fa-3x text-muted opacity-25 mb-3"></i>
+            <h5>No Playlists Created</h5>
+            <p class="text-muted">Create a playlist to start organizing your content.</p>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div id="listView" class="card border-0 shadow-sm d-none playlist-container">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Playlist Name</th>
+                        <th class="d-none d-md-table-cell">Created By</th> 
+                        <th>Items</th>
+                        <th class="d-none d-sm-table-cell">Total Duration</th>
+                        <th class="d-none d-lg-table-cell">Assignments</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for pl in playlists %}
+                    <tr class="playlist-item" data-name="{{ pl.name|lower }}">
+                        <td class="fw-bold">
+                            <i class="fas fa-list-alt text-warning me-2"></i> {{ pl.name }}
+                        </td>
+                        <td class="d-none d-md-table-cell">
+                            <small class="text-muted d-block" style="font-size: 0.7rem;">
+                                <i class="fas fa-user-tag me-1"></i> {{ pl.creator.username if pl.creator else 'System' }}
+                            </small>
+                        </td>
+                        <td>
+                            <span class="badge bg-light text-dark border">{{ pl.items|length }} Clips</span>
+                        </td>
+                        <td class="d-none d-sm-table-cell">
+                            {% set ns = namespace(total_sec=0, has_infinite=false) %}
+                            {% for item in pl.items %}
+                                {% if item.duration == -1 %}
+                                    {% set ns.has_infinite = true %}
+                                {% else %}
+                                    {% set ns.total_sec = ns.total_sec + item.duration %}
+                                {% endif %}
+                            {% endfor %}
+                            <span class="text-muted font-monospace small">
+                                {% if ns.has_infinite %}
+                                    <i class="fas fa-infinity" title="Unlimited"></i>
+                                {% elif ns.total_sec > 3600 %}
+                                    {{ (ns.total_sec / 3600)|int }}h {{ ((ns.total_sec % 3600) / 60)|int }}m
+                                {% elif ns.total_sec > 60 %}
+                                    {{ (ns.total_sec / 60)|int }}m {{ ns.total_sec % 60 }}s
+                                {% else %}
+                                    {{ ns.total_sec }}s
+                                {% endif %}
+                            </span>
+                        </td>
+                        <td class="d-none d-lg-table-cell">
+                            <small class="text-muted">
+                                {{ pl.screens|length }} Screens, {{ pl.groups|length }} Groups
+                            </small>
+                        </td>
+                        <td class="text-end text-nowrap">
+                            <a href="{{ url_for('main.preview_playlist', id=pl.id) }}" target="_blank" class="btn btn-sm btn-outline-success me-1" title="Preview"><i class="fas fa-play"></i></a>
+                            <button class="btn btn-sm btn-outline-secondary me-1" onclick="openRenameModal({{ pl.id }}, '{{ pl.name }}')"><i class="fas fa-pen"></i></button>
+                            <a href="{{ url_for('main.manage_playlist', id=pl.id) }}" class="btn btn-sm btn-outline-primary me-1"><i class="fas fa-edit"></i></a>
+                            <form action="{{ url_for('main.delete_playlist', id=pl.id) }}" method="POST" class="d-inline" onsubmit="return confirm('Delete?');">
+                                <button class="btn btn-sm btn-outline-danger"><i class="fas fa-trash-alt"></i></button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% if playlists_pagination is defined and playlists_pagination.pages > 1 %}
+    <div class="d-flex justify-content-center mt-4">
+        <nav aria-label="Playlists pages">
+            <ul class="pagination pagination-sm mb-0">
+                {% set prev_page = playlists_pagination.prev_num %}
+                {% set next_page = playlists_pagination.next_num %}
+                <li class="page-item {{ 'disabled' if not playlists_pagination.has_prev else '' }}">
+                    {% if playlists_pagination.has_prev %}
+                    <a class="page-link" href="{{ url_for('main.playlists_view', page=prev_page, q=search_query) }}">Previous</a>
+                    {% else %}
+                    <span class="page-link">Previous</span>
+                    {% endif %}
+                </li>
+                {% for p in playlists_pagination.iter_pages(left_edge=1, right_edge=1, left_current=1, right_current=2) %}
+                    {% if p %}
+                    <li class="page-item {{ 'active' if p == playlists_pagination.page else '' }}">
+                        <a class="page-link" href="{{ url_for('main.playlists_view', page=p, q=search_query) }}">{{ p }}</a>
+                    </li>
+                    {% else %}
+                    <li class="page-item disabled"><span class="page-link">…</span></li>
+                    {% endif %}
+                {% endfor %}
+                <li class="page-item {{ 'disabled' if not playlists_pagination.has_next else '' }}">
+                    {% if playlists_pagination.has_next %}
+                    <a class="page-link" href="{{ url_for('main.playlists_view', page=next_page, q=search_query) }}">Next</a>
+                    {% else %}
+                    <span class="page-link">Next</span>
+                    {% endif %}
+                </li>
+            </ul>
+        </nav>
+    </div>
+    {% endif %}
+</div>
+
+<div class="modal fade" id="createPlaylistModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <form action="{{ url_for('main.create_playlist') }}" method="POST" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">New Playlist</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label">Playlist Name</label>
+                    <input type="text" name="name" class="form-control" placeholder="e.g. Morning Rotation" required>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-primary w-100">Create</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="renameModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <form id="renameForm" method="POST" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Rename Playlist</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <label class="form-label">Name</label>
+                <input type="text" name="name" id="renameInput" class="form-control" required>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-success w-100">Save Changes</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+    function switchView(view) {
+        const grid = document.getElementById('gridView');
+        const list = document.getElementById('listView');
+        const btnG = document.getElementById('btnGrid');
+        const btnL = document.getElementById('btnList');
+
+        if (view === 'grid') {
+            grid.classList.remove('d-none'); list.classList.add('d-none');
+            btnG.classList.replace('btn-light', 'btn-secondary'); btnL.classList.replace('btn-secondary', 'btn-light');
+        } else {
+            list.classList.remove('d-none'); grid.classList.add('d-none');
+            btnL.classList.replace('btn-light', 'btn-secondary'); btnG.classList.replace('btn-secondary', 'btn-light');
+        }
+    }
+
+    function openRenameModal(id, currentName) {
+        const modal = new bootstrap.Modal(document.getElementById('renameModal'));
+        const form = document.getElementById('renameForm');
+        form.action = `/playlist/update/${id}`;
+        document.getElementById('renameInput').value = currentName;
+        modal.show();
+    }
+
+</script>
+{% endblock %}

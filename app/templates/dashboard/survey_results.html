@@ -1,0 +1,243 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container-fluid pb-5">
+    
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-center mb-4 gap-3">
+        
+        <div class="text-center text-md-start w-100 w-md-auto">
+            <h2 class="fw-bold m-0"><i class="fas fa-chart-pie text-primary me-2"></i>Results: {{ survey.title }}</h2>
+            <nav aria-label="breadcrumb">
+                <ol class="breadcrumb mb-0 small justify-content-center justify-content-md-start">
+                    <li class="breadcrumb-item"><a href="{{ url_for('main.surveys_view') }}">Surveys</a></li>
+                    <li class="breadcrumb-item active">Analysis</li>
+                </ol>
+            </nav>
+        </div>
+        
+        <div class="d-flex flex-wrap gap-2 w-100 w-md-auto justify-content-md-end">
+            <div class="btn-group shadow-sm flex-fill flex-md-grow-0">
+                <a href="{{ url_for('main.edit_survey', id=survey.id) }}" class="btn btn-white border fw-bold text-dark">
+                    <i class="fas fa-pen me-2 text-muted"></i> Edit
+                </a>
+                <button class="btn btn-white border fw-bold text-dark" 
+                        onclick="copySurveyUrl(event, '{{ url_for('main.public_survey', id=survey.id, _external=True) }}')">
+                    <i class="fas fa-link me-2 text-primary"></i> Copy Link
+                </button>
+                <a href="{{ url_for('main.export_survey_results', id=survey.id) }}" class="btn btn-success fw-bold text-white">
+                    <i class="fas fa-file-excel me-2"></i> Export
+                </a>
+            </div>
+
+            <div class="dropdown flex-fill flex-md-grow-0">
+                <button class="btn btn-outline-secondary dropdown-toggle w-100 h-100" type="button" data-bs-toggle="dropdown">
+                    <i class="fas fa-cog me-2"></i> More Actions
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2">
+                    <li>
+                        <form action="{{ url_for('main.toggle_survey_status', id=survey.id) }}" method="POST" 
+                              onsubmit="return confirm('{{ 'Are you sure you want to CLOSE this survey? It will be removed from all active playlists.' if survey.active else 'Reopen this survey for new responses?' }}')">
+                            <button type="submit" class="dropdown-item py-2">
+                                {% if survey.active %}
+                                    <i class="fas fa-stop-circle me-2 text-danger"></i> Close Survey
+                                {% else %}
+                                    <i class="fas fa-play-circle me-2 text-success"></i> Reopen Survey
+                                {% endif %}
+                            </button>
+                        </form>
+                    </li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <button class="dropdown-item py-2" onclick="location.reload()">
+                            <i class="fas fa-sync-alt me-2 text-primary"></i> Refresh Data
+                        </button>
+                    </li>
+                    <li>
+                        <button class="dropdown-item py-2" onclick="window.print()">
+                            <i class="fas fa-print me-2 text-muted"></i> Print Report
+                        </button>
+                    </li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <a class="dropdown-item py-2 text-muted" href="{{ url_for('main.surveys_view') }}">
+                            <i class="fas fa-arrow-left me-2"></i> Back to Surveys
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <div class="col-12 col-md-3">
+            <div class="card border-0 shadow-sm border-start border-4 border-success h-100">
+                <div class="card-body d-flex flex-row flex-md-column justify-content-between align-items-center align-items-md-start">
+                    <div>
+                        <h6 class="text-muted text-uppercase small fw-bold mb-0 mb-md-2">Total Responses</h6>
+                        <h2 class="fw-bold m-0">{{ total_responses }}</h2>
+                    </div>
+                    <i class="fas fa-users fa-2x text-success opacity-25 d-md-none"></i>
+                </div>
+            </div>
+        </div>
+        
+        <div class="col-12 col-md-9">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body d-flex flex-column flex-md-row align-items-start align-items-md-center gap-3">
+                    <div class="flex-grow-1">
+                        <h6 class="fw-bold mb-1">{{ survey.title }}</h6>
+                        <p class="text-muted small mb-0">{{ survey.description or 'No description' }}</p>
+                    </div>
+                    <div class="w-100 w-md-auto text-md-end">
+                        <span class="badge {{ 'bg-success' if survey.active else 'bg-secondary' }} w-100 w-md-auto py-2 py-md-1">
+                            {{ 'Active' if survey.active else 'Closed' }}
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="overflow-auto mb-4">
+        <ul class="nav nav-tabs flex-nowrap" id="resultTabs" role="tablist" style="min-width: 300px;">
+            <li class="nav-item">
+                <button class="nav-link active fw-bold px-4 py-3 py-md-2" id="stats-tab" data-bs-toggle="tab" data-bs-target="#stats" type="button">
+                    <i class="fas fa-chart-bar me-2"></i>Statistics
+                </button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link fw-bold px-4 py-3 py-md-2" id="raw-tab" data-bs-toggle="tab" data-bs-target="#raw" type="button">
+                    <i class="fas fa-list me-2"></i>Individual Responses
+                </button>
+            </li>
+        </ul>
+    </div>
+
+    <div class="tab-content">
+        <div class="tab-pane fade show active" id="stats">
+            <div class="row g-4">
+                {% for q_id, stat in stats.items() %}
+                <div class="col-12 col-md-6">
+                    <div class="card h-100 border-0 shadow-sm">
+                        <div class="card-header bg-white py-3 border-0 d-flex justify-content-between align-items-center">
+                            <h6 class="fw-bold m-0 text-truncate me-2">{{ stat.title }}</h6>
+                            <small class="badge bg-light text-dark border">{{ stat.type|upper }}</small>
+                        </div>
+                        <div class="card-body pt-0">
+                            {% set display_options = stat.options if stat.options else stat.counts.keys() %}
+                            {% for option in display_options %}
+                                {% set count = stat.counts.get(option, 0) %}
+                                {% set pct = (count / total_responses * 100)|round|int if total_responses > 0 else 0 %}
+                                <div class="mb-3">
+                                    <div class="d-flex justify-content-between small mb-1">
+                                        <span class="fw-bold text-dark text-truncate me-2">
+                                            {% if stat.type == 'rating' %}
+                                                {{ option }} <i class="fas fa-star text-warning fa-xs"></i>
+                                            {% else %}
+                                                {{ option }}
+                                            {% endif %}
+                                        </span>
+                                        <span class="text-nowrap">{{ count }} ({{ pct }}%)</span>
+                                    </div>
+                                    <div class="progress" style="height: 10px;">
+                                        <div class="progress-bar" style="width: {{ pct }}%; background-color: var(--bs-primary);"></div>
+                                    </div>
+                                </div>
+                            {% endfor %}
+                            {% if not stat.counts %}
+                                <div class="text-center text-muted small py-4">No data available yet.</div>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="raw">
+            <div class="card border-0 shadow-sm">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 text-nowrap">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Date</th>
+                                <th>Respondent</th>
+                                <th>Email</th>
+                                {% for q in survey.questions if q.type not in ['name', 'email'] %}
+                                    <th style="min-width: 150px;">{{ q.text }}</th>
+                                {% endfor %}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for r in survey.responses %}
+                            <tr>
+                                <td class="text-muted small">{{ r.submitted_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                                <td class="fw-bold">{{ r.respondent_name or 'Anonymous' }}</td>
+                                <td>{{ r.respondent_email or '-' }}</td>
+                                {% for q in survey.questions if q.type not in ['name', 'email'] %}
+                                    <td>
+                                        {% set ans = r.answers.get(q.id, '-') %}
+                                        {% if ans is iterable and ans is not string %}
+                                            {% for item in ans %}
+                                                <span class="badge bg-light text-dark border me-1">{{ item }}</span>
+                                            {% endfor %}
+                                        {% else %}
+                                            <span class="d-inline-block text-truncate" style="max-width: 200px;" title="{{ ans }}">
+                                                {{ ans }}
+                                            </span>
+                                        {% endif %}
+                                    </td>
+                                {% endfor %}
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="100%" class="text-center py-5 text-muted">No responses yet.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    function copySurveyUrl(event, url) {
+        const btn = event.currentTarget;
+        const originalHTML = btn.innerHTML;
+
+        const handleSuccess = () => {
+            btn.innerHTML = '<i class="fas fa-check me-2 text-success"></i> Copied!';
+            btn.classList.add('bg-light');
+            setTimeout(() => {
+                btn.innerHTML = originalHTML;
+                btn.classList.remove('bg-light');
+            }, 2000);
+        };
+
+        // Modern API
+        if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(url).then(handleSuccess).catch(() => fallbackCopy(url, handleSuccess));
+        } else {
+            fallbackCopy(url, handleSuccess);
+        }
+    }
+
+    function fallbackCopy(text, callback) {
+        const textArea = document.createElement("textarea");
+        textArea.value = text;
+        textArea.style.position = "fixed"; // Avoid scrolling
+        textArea.style.left = "-9999px";
+        textArea.style.top = "0";
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        try {
+            const successful = document.execCommand('copy');
+            if (successful) callback();
+        } catch (err) {
+            alert("Please copy manually: " + text);
+        }
+        document.body.removeChild(textArea);
+    }
+</script>
+{% endblock %}

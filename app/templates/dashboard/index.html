@@ -1,0 +1,412 @@
+{% extends "base.html" %}
+
+{% block content %}
+<style>
+    /* Responsive & Visual Utilities */
+    .hover-lift { transition: transform 0.2s ease, box-shadow 0.2s ease; }
+    .hover-lift:hover { transform: translateY(-5px); box-shadow: 0 .5rem 1rem rgba(0,0,0,.15)!important; }
+    
+    @media (max-width: 576px) {
+        .mobile-w-100 { width: 100% !important; }
+        .mobile-mb-2 { margin-bottom: 0.5rem; }
+    }
+</style>
+
+<div class="container-fluid">
+    
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-center mb-4 gap-3">
+        <div class="text-center text-md-start">
+            <h2 class="fw-bold m-0 text-dark">Dashboard</h2>
+            <p class="text-muted m-0 small">
+                Welcome back, <strong>{{ current_user.username }}</strong>! 
+                <span class="badge bg-secondary opacity-75 ms-1">{{ current_user.role|replace('_', ' ')|title }}</span>
+            </p>
+        </div>
+        <div class="d-flex flex-column flex-md-row gap-3 align-items-center mobile-w-100">
+            {% if current_user.role in ['super_admin', 'dept_admin'] %}
+            <button class="btn btn-outline-warning shadow-sm mobile-w-100 text-nowrap bg-white" onclick="identifyAllScreens()">
+                <i class="fas fa-fingerprint me-2"></i> Identify Screens
+            </button>
+            {% endif %}
+            
+            <div class="text-center text-md-end bg-white px-3 py-2 rounded shadow-sm border mobile-w-100">
+                <h5 class="m-0 fw-bold text-dark" id="clock">00:00</h5>
+                <small class="text-muted text-uppercase" id="date" style="font-size: 0.65rem; letter-spacing: 1px;">Loading...</small>
+            </div>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-2">
+            {% set online_rate = ((stats.online / stats.total_screens * 100) if stats.total_screens > 0 else 0)|round(0, 'floor') %}
+            <span class="badge bg-success-subtle text-success border"><i class="fas fa-wifi me-1"></i>{{ online_rate }}% online</span>
+            <span class="badge bg-primary-subtle text-primary border"><i class="fas fa-photo-video me-1"></i>{{ stats.playlists }} playlists</span>
+            <span class="badge bg-warning-subtle text-warning border"><i class="fas fa-layer-group me-1"></i>{{ stats.groups }} groups</span>
+            {% if current_user.role in ['super_admin', 'dept_admin'] %}
+            <span class="badge bg-danger-subtle text-danger border"><i class="fas fa-gavel me-1"></i>{{ pending_mod_count }} pending moderation</span>
+            <a href="{{ url_for('main.moderation') }}" class="btn btn-sm btn-outline-danger ms-auto">Open Moderation</a>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <div class="col-12 col-sm-6 col-xl-3">
+            <div class="card border-0 shadow-sm h-100 border-start border-4 border-primary hover-lift">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="text-uppercase text-muted small fw-bold mb-0">Screens Online</h6>
+                        <span class="badge bg-primary bg-opacity-10 text-primary"><i class="fas fa-desktop"></i></span>
+                    </div>
+                    <div class="d-flex align-items-baseline">
+                        <h2 class="fw-bold m-0 text-dark">{{ stats.online }}</h2>
+                        <span class="text-muted small ms-2">/ {{ stats.total_screens }} Total</span>
+                    </div>
+                    <div class="progress mt-3" style="height: 4px;">
+                        <div class="progress-bar bg-success" style="width: {{ (stats.online / stats.total_screens * 100) if stats.total_screens > 0 else 0 }}%"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="col-12 col-sm-6 col-xl-3">
+             <div class="card border-0 shadow-sm h-100 border-start border-4 border-info hover-lift">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="text-uppercase text-muted small fw-bold mb-0">Storage Used</h6>
+                        <span class="badge bg-info bg-opacity-10 text-info"><i class="fas fa-hdd"></i></span>
+                    </div>
+                    <h2 class="fw-bold m-0 text-dark">{{ stats.storage_mb }} <span class="fs-6 text-muted">MB</span></h2>
+                    <small class="text-muted">Cloud & Local Assets</small>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-sm-6 col-xl-3">
+             <div class="card border-0 shadow-sm h-100 border-start border-4 border-warning hover-lift">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="text-uppercase text-muted small fw-bold mb-0">Content Stats</h6>
+                        <span class="badge bg-warning bg-opacity-10 text-warning"><i class="fas fa-film"></i></span>
+                    </div>
+                    <div class="d-flex gap-3 align-items-center mt-1">
+                        <div><h4 class="m-0 fw-bold">{{ stats.playlists }}</h4><small class="text-muted" style="font-size: 0.7rem;">PLAYLISTS</small></div>
+                        <div class="vr opacity-25"></div>
+                        <div><h4 class="m-0 fw-bold">{{ stats.groups }}</h4><small class="text-muted" style="font-size: 0.7rem;">GROUPS</small></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-sm-6 col-xl-3">
+            <div class="card border-0 shadow-sm h-100 bg-primary text-white hover-lift" style="background: linear-gradient(135deg, #0d6efd 0%, #0a58ca 100%);">
+                <div class="card-body d-flex flex-column justify-content-center align-items-center text-center">
+                    <div class="mb-2 bg-white bg-opacity-25 rounded-circle p-3 d-flex align-items-center justify-content-center" style="width: 50px; height: 50px;">
+                        <i class="fas fa-bolt fa-lg"></i>
+                    </div>
+                    <h6 class="fw-bold mb-2">Quick Actions</h6>
+                    <div class="d-grid gap-2 w-100">
+                        <button class="btn btn-sm btn-light text-primary fw-bold py-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#uploadModal">
+                            Add Media
+                        </button>
+                        <a href="{{ url_for('main.playlists_view') }}" class="btn btn-sm btn-outline-light fw-bold py-2">
+                            Open Playlists
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        
+        <div class="col-lg-8">
+            
+            {% if current_user.role in ['super_admin', 'dept_admin'] %}
+            
+            <div class="card border-0 shadow-sm mb-4">
+                <div class="card-header bg-white py-3 border-bottom-0">
+                    <h6 class="fw-bold m-0"><i class="fas fa-bullhorn text-danger me-2"></i>Live Ticker</h6>
+                </div>
+                <div class="card-body pt-0">
+                    <form action="{{ url_for('main.update_ticker') }}" method="POST">
+                        <div class="input-group mb-3">
+                            <span class="input-group-text bg-light border-end-0 fw-bold text-muted"><i class="fas fa-comment-alt"></i></span>
+                            <input type="text" name="message" class="form-control border-start-0" value="{{ ticker.message if ticker else '' }}" placeholder="Enter breaking news or announcement..." required>
+                        </div>
+                        <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center gap-3">
+                            <div class="form-check form-switch w-100 ps-0 d-flex align-items-center gap-2 bg-light rounded p-2 border">
+                                <input class="form-check-input ms-0 mt-0" type="checkbox" name="is_active" id="tickerActive" {{ 'checked' if ticker and ticker.is_active else '' }} style="width: 2.5em; height: 1.25em;">
+                                <label class="form-check-label fw-bold small mb-0 cursor-pointer" for="tickerActive">Show Ticker on Screens</label>
+                            </div>
+                            <button class="btn btn-primary fw-bold px-4 w-100 w-sm-auto">
+                                <i class="fas fa-save me-2"></i>Update
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <div class="card border-0 shadow-sm mb-4 overflow-hidden">
+                <div class="card-body d-flex flex-column flex-sm-row align-items-center justify-content-between bg-danger bg-opacity-10 gap-3 text-center text-sm-start position-relative">
+                    <div class="position-absolute top-0 end-0 h-100 w-100" style="background: repeating-linear-gradient(45deg, transparent, transparent 10px, rgba(220, 53, 69, 0.05) 10px, rgba(220, 53, 69, 0.05) 20px); pointer-events: none;"></div>
+                    
+                    <div class="position-relative z-1">
+                        <h6 class="fw-bold text-danger m-0"><i class="fas fa-exclamation-triangle me-2"></i>Emergency Override</h6>
+                        <p class="text-muted small m-0">Take over all screens instantly with a priority alert.</p>
+                    </div>
+                    <button class="btn btn-danger fw-bold w-100 w-sm-auto shadow-sm position-relative z-1" data-bs-toggle="modal" data-bs-target="#emergencyModal">
+                        TRIGGER ALERT
+                    </button>
+                </div>
+            </div>
+            
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-white py-3 border-0 d-flex justify-content-between align-items-center">
+                    <h6 class="fw-bold m-0">Fleet Status</h6>
+                    <a href="{{ url_for('main.screens_view') }}" class="btn btn-light btn-sm text-primary fw-bold small">View All</a>
+                </div>
+                <div class="table-responsive">
+                    <table class="table align-middle mb-0 table-hover">
+                        <thead class="table-light small text-muted">
+                            <tr>
+                                <th class="ps-3">Name</th>
+                                <th>Status</th>
+                                <th class="d-none d-sm-table-cell">Playing</th>
+                                <th class="text-end pe-3">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for s in screens[:5] %}
+                            <tr>
+                                <td class="fw-bold text-truncate ps-3" style="max-width: 140px;">
+                                    <i class="fas fa-desktop text-muted me-2 small"></i>{{ s.name }}
+                                </td>
+                                <td>
+                                    {% if s.is_online %}
+                                        <span class="badge bg-success bg-opacity-10 text-success rounded-pill px-2"><i class="fas fa-circle fa-xs me-1"></i> Online</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary bg-opacity-10 text-secondary rounded-pill px-2"><i class="fas fa-circle fa-xs me-1"></i> Offline</span>
+                                    {% endif %}
+                                </td>
+                                <td class="small text-muted d-none d-sm-table-cell text-truncate" style="max-width: 150px;">
+                                    {% if s.playlist %}
+                                        {{ s.playlist.name }}
+                                    {% elif s.group and s.group.assigned_playlist %}
+                                        <i class="fas fa-link me-1 text-info"></i>{{ s.group.assigned_playlist.name }}
+                                    {% else %}
+                                        <span class="text-muted">-</span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-end pe-3">
+                                    <a href="{{ url_for('main.player', screen_identifier=s.slug) }}" target="_blank" class="btn btn-sm btn-outline-secondary" title="View Player">
+                                        <i class="fas fa-external-link-alt"></i>
+                                    </a>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="4" class="text-center text-muted py-4">No screens registered.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            
+            {% else %}
+            <div class="card border-0 shadow-sm bg-light mb-4">
+                <div class="card-body text-center py-5">
+                    <div class="bg-white rounded-circle p-4 d-inline-block shadow-sm mb-3">
+                        <i class="fas fa-user-shield fa-3x text-muted"></i>
+                    </div>
+                    <h5>Restricted Access</h5>
+                    <p class="text-muted small">Screen management and emergency controls are available to Administrators only.</p>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="col-lg-4">
+            
+            <div class="card border-0 shadow-sm mb-4">
+                <div class="card-header bg-white py-3 border-0">
+                    <h6 class="fw-bold m-0">Recent Uploads</h6>
+                </div>
+                <div class="list-group list-group-flush">
+                    {% for m in recent_media %}
+                    <div class="list-group-item d-flex align-items-center py-3 border-0 px-3 hover-bg-light">
+                        <div class="me-3 position-relative flex-shrink-0" style="width: 50px; height: 50px;">
+                            
+                            {% if m.file_type == 'image' %}
+                                <img src="{{ m.filename if 'http' in m.filename else r2_domain + '/' + m.filename }}" class="w-100 h-100 rounded object-fit-cover shadow-sm">
+                            
+                            {% elif m.file_type == 'youtube' %}
+                                <img src="https://img.youtube.com/vi/{{ m.filename }}/default.jpg" class="w-100 h-100 rounded object-fit-cover shadow-sm">
+                                <div class="position-absolute top-50 start-50 translate-middle text-white shadow-sm" style="pointer-events: none;"><i class="fab fa-youtube"></i></div>
+                            
+                            {% elif m.file_type == 'video' %}
+                                <video src="{{ r2_domain }}/{{ m.filename }}#t=0.5" class="w-100 h-100 rounded object-fit-cover shadow-sm bg-dark" preload="metadata"></video>
+                            
+                            {% elif m.file_type == 'qr' %}
+                                <img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data={{ m.filename | urlencode }}" class="w-100 h-100 rounded object-fit-cover shadow-sm bg-white">
+                            
+                            {% else %}
+                                <div class="w-100 h-100 bg-light border rounded d-flex align-items-center justify-content-center text-info"><i class="fas fa-globe"></i></div>
+                            {% endif %}
+                        </div>
+                        
+                        <div class="flex-grow-1" style="min-width: 0;">
+                            <h6 class="mb-1 text-truncate small fw-bold text-dark">{{ m.name }}</h6>
+                            <div class="d-flex justify-content-between align-items-center">
+                                <small class="text-muted" style="font-size: 0.7rem;">{{ m.created_at.strftime('%b %d') }}</small>
+                                <span class="badge bg-light text-dark border" style="font-size: 0.65rem;">{{ m.file_type|upper }}</span>
+                            </div>
+                        </div>
+                    </div>
+                    {% else %}
+                    <div class="p-4 text-center text-muted small">No recent activity found.</div>
+                    {% endfor %}
+                </div>
+                <div class="card-footer bg-white border-0 text-center">
+                    <a href="{{ url_for('main.library') }}" class="btn btn-light btn-sm text-primary fw-bold w-100">View Full Library</a>
+                </div>
+            </div>
+
+            <div class="card border-0 shadow-sm bg-dark text-white" style="background: #212529;">
+                <div class="card-body p-4">
+                    <h6 class="fw-bold mb-3 text-white-50 text-uppercase small">System Shortcuts</h6>
+                    <div class="d-grid gap-2">
+                        {% if current_user.role in ['super_admin', 'dept_admin'] %}
+                        <a href="{{ url_for('main.add_screen') }}" class="btn btn-outline-light btn-sm text-start py-2 border-opacity-25" data-bs-toggle="modal" data-bs-target="#addScreenModal">
+                            <i class="fas fa-plus me-2 text-primary"></i> Register New Screen
+                        </a>
+                        {% endif %}
+                        
+                        <a href="{{ url_for('main.create_playlist') }}" class="btn btn-outline-light btn-sm text-start py-2 border-opacity-25" data-bs-toggle="modal" data-bs-target="#createPlaylistModal">
+                            <i class="fas fa-list me-2 text-warning"></i> Create Playlist
+                        </a>
+
+                        {% if current_user.role == 'super_admin' %}
+                        <a href="{{ url_for('main.users_view') }}" class="btn btn-outline-light btn-sm text-start py-2 border-opacity-25">
+                            <i class="fas fa-users-cog me-2 text-info"></i> Manage Users
+                        </a>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+{% if current_user.role in ['super_admin', 'dept_admin'] %}
+<div class="modal fade" id="emergencyModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered"> 
+        <form action="{{ url_for('main.trigger_emergency') }}" method="POST" class="modal-content border-danger">
+            <div class="modal-header bg-danger text-white">
+                <h5 class="modal-title"><i class="fas fa-exclamation-triangle me-2"></i>EMERGENCY BROADCAST</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body text-center py-4 px-4">
+                <div class="alert alert-warning border-0 bg-warning bg-opacity-10 text-dark small mb-4">
+                    <i class="fas fa-info-circle me-1"></i> This will override content on <strong>ALL</strong> screens immediately.
+                </div>
+                
+                <div class="form-floating mb-4">
+                    <input type="text" name="message" class="form-control text-center fw-bold text-danger fs-5" id="emergencyMsg" value="EMERGENCY ALERT: EVACUATE BUILDING" required>
+                    <label for="emergencyMsg">Alert Message</label>
+                </div>
+                
+                <div class="d-flex flex-column flex-sm-row gap-2">
+                    <button type="submit" name="active" value="true" class="btn btn-danger fw-bold py-3 w-100 shadow-sm">
+                        <i class="fas fa-radiation me-2"></i>ACTIVATE ALERT
+                    </button>
+                    <button type="submit" name="active" value="false" class="btn btn-secondary fw-bold py-3 w-100 shadow-sm">
+                        DEACTIVATE
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
+<div class="modal fade" id="uploadModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Quick Upload</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <form action="{{ url_for('main.upload') }}" method="POST" enctype="multipart/form-data">
+                    <div class="mb-3">
+                        <div class="border rounded p-4 text-center bg-light" onclick="document.getElementById('quickFileInput').click()" style="cursor: pointer; border-style: dashed !important;">
+                            <i class="fas fa-cloud-upload-alt fa-2x text-muted mb-2"></i>
+                            <p class="small text-muted m-0">Click to select files</p>
+                        </div>
+                        <input type="file" id="quickFileInput" name="file" class="form-control d-none" required multiple onchange="this.form.submit()">
+                    </div>
+                    <div class="d-grid">
+                        <button class="btn btn-primary">Upload to Library</button>
+                    </div>
+                </form>
+                <div class="text-center mt-3 border-top pt-3">
+                    <a href="{{ url_for('main.library') }}" class="small text-decoration-none fw-bold">Advanced Upload Options <i class="fas fa-arrow-right ms-1"></i></a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% if current_user.role in ['super_admin', 'dept_admin'] %}
+<div class="modal fade" id="addScreenModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <form action="{{ url_for('main.add_screen') }}" method="POST" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Register Screen</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <label class="form-label fw-bold small">Device Name</label>
+                <input type="text" name="name" class="form-control" placeholder="e.g. Lobby Display 01" required>
+                <div class="form-text small">You can configure layout and group later.</div>
+            </div>
+            <div class="modal-footer bg-light">
+                <button class="btn btn-primary w-100">Register Device</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
+<div class="modal fade" id="createPlaylistModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <form action="{{ url_for('main.create_playlist') }}" method="POST" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">New Playlist</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <label class="form-label fw-bold small">Playlist Name</label>
+                <input type="text" name="name" class="form-control" placeholder="e.g. Morning Ads" required>
+            </div>
+            <div class="modal-footer bg-light">
+                <button class="btn btn-primary w-100">Create</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+    // Live Clock
+    function updateClock() {
+        const now = new Date();
+        const timeString = now.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+        const dateString = now.toLocaleDateString([], {weekday: 'long', month: 'short', day: 'numeric'});
+        
+        document.getElementById('clock').innerText = timeString;
+        document.getElementById('date').innerText = dateString;
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+</script>
+{% endblock %}

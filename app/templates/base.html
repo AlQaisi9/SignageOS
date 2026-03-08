@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SignageOS</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 576 512%22><path fill=%22%230d6efd%22 d=%22M234.5 5.7c13.9-5 29.1-5 43.1 0l192 68.6C485 80 496 94.9 496 112c0 17.1-11 32-26.4 37.7L256 225.5 42.4 149.7C27 144 16 129.1 16 112c0-17.1 11-32 26.4-37.7l192.1-68.6zM256 225.5L42.4 149.7 256 73.9l213.6 75.8L256 225.5zM53.6 182.2L242.3 249c8.6 3 18.8 3 27.4 0l188.7-66.7c7.9-2.8 16.6-1.5 23.6 3.5c7 5 11.2 13 11.5 22c.3 8.9-3.4 17.4-10.2 23.3C414.2 284 340.5 320 256 320c-84.5 0-158.2-36-227.3-88.9c-6.8-5.8-10.5-14.4-10.2-23.3c.3-8.9 4.4-17 11.5-22c7-5 15.6-6.3 23.6-3.5zm0 128L242.3 377c8.6 3 18.8 3 27.4 0l188.7-66.7c7.9-2.8 16.6-1.5 23.6 3.5c7 5 11.2 13 11.5 22c.3 8.9-3.4 17.4-10.2 23.3C414.2 412 340.5 448 256 448c-84.5 0-158.2-36-227.3-88.9c-6.8-5.8-10.5-14.4-10.2-23.3c.3-8.9 4.4-17 11.5-22c7-5 15.6-6.3 23.6-3.5z%22/></svg>">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    {% if current_user.is_authenticated %}
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    {% endif %}
+</head>
+<body>
+
+{% if current_user.is_authenticated %}
+    <nav class="sidebar d-flex flex-column">
+        <div class="sidebar-brand">
+            <i class="fas fa-layer-group text-primary"></i> <span class="sidebar-text">Signage<span class="text-primary">OS</span></span>
+        </div>
+        
+        <div class="sidebar-nav-wrapper flex-grow-1 overflow-y-auto px-0">
+            <small class="text-uppercase px-3 mb-2 d-block sidebar-text" style="font-size: 0.7rem;">Overview</small>
+            <a href="{{ url_for('main.dashboard') }}" class="nav-link {{ 'active' if request.endpoint == 'main.dashboard' else '' }}">
+                <i class="fas fa-columns"></i> <span class="sidebar-text">Dashboard</span>
+            </a>
+
+            <div class="sidebar-divider my-3 border-top opacity-25"></div>
+            <small class="text-uppercase px-3 mb-2 d-block sidebar-text" style="font-size: 0.7rem;">Content</small>
+            <a href="{{ url_for('main.library') }}" class="nav-link {{ 'active' if request.endpoint == 'main.library' else '' }}">
+                <i class="fas fa-images"></i> <span class="sidebar-text">Media Library</span>
+            </a>
+
+            <a href="{{ url_for('main.playlists_view') }}" class="nav-link {{ 'active' if request.endpoint == 'main.playlists_view' else '' }}">
+                <i class="fas fa-list"></i> <span class="sidebar-text">Playlists</span>
+            </a>
+
+            <a href="{{ url_for('main.templates_view') }}" class="nav-link {{ 'active' if request.endpoint in ['main.templates_view', 'main.edit_template'] else '' }}">
+                <i class="fas fa-object-ungroup"></i> <span class="sidebar-text">Templates</span>
+            </a>
+
+            <a href="{{ url_for('main.surveys_view') }}" class="nav-link {{ 'active' if request.endpoint == 'main.surveys_view' else '' }}">
+                <i class="fas fa-poll"></i> <span class="sidebar-text">Surveys</span>
+            </a>
+
+            {% if current_user.role in ['super_admin', 'dept_admin'] %}
+            <div class="sidebar-divider my-3 border-top opacity-25"></div>
+            <small class="text-uppercase px-3 mb-2 d-block sidebar-text" style="font-size: 0.7rem;">Delivery</small>
+
+            <a href="{{ url_for('main.screens_view') }}" class="nav-link {{ 'active' if request.endpoint == 'main.screens_view' else '' }}">
+                <i class="fas fa-desktop"></i> <span class="sidebar-text">Screens</span>
+            </a>
+
+            <a href="{{ url_for('main.groups_view') }}" class="nav-link {{ 'active' if request.endpoint == 'main.groups_view' else '' }}">
+                <i class="fas fa-layer-group"></i> <span class="sidebar-text">Screen Groups</span>
+            </a>
+
+            <a href="{{ url_for('main.moderation') }}" class="nav-link {{ 'active' if request.endpoint == 'main.moderation' else '' }} d-flex justify-content-between align-items-center">
+                <div class="d-flex align-items-center">
+                    <div class="nav-icon-wrapper position-relative">
+                        <i class="fas fa-gavel"></i>
+                        <span id="nav-moderation-badge-mobile" 
+                              class="badge rounded-pill bg-danger animate-pulse {{ 'd-none' if pending_mod_count == 0 else '' }}">
+                        </span>
+                    </div>
+                    <span class="sidebar-text ms-2">Moderation</span>
+                </div>
+                
+                <span id="nav-moderation-badge-pc" 
+                      class="badge rounded-pill bg-danger {{ 'd-none' if pending_mod_count == 0 else '' }}">
+                    {{ pending_mod_count }}
+                </span>
+            </a>
+
+            {% endif %}
+
+            {% if current_user.role in ['super_admin', 'dept_admin'] %}
+            <div class="sidebar-divider my-3 border-top opacity-25"></div>
+            <small class="text-uppercase px-3 mb-2 d-block sidebar-text" style="font-size: 0.7rem;">Administration</small>
+            <a href="{{ url_for('main.activity_logs_view') }}" class="nav-link {{ 'active' if request.endpoint == 'main.activity_logs_view' else '' }}">
+                <i class="fas fa-clipboard-list"></i> <span class="sidebar-text">Activity Logs</span>
+            </a>
+            {% if current_user.role == 'super_admin' %}
+            <a href="{{ url_for('main.users_view') }}" class="nav-link {{ 'active' if request.endpoint == 'main.users_view' else '' }}">
+                <i class="fas fa-users-cog"></i> <span class="sidebar-text">User Management</span>
+            </a>
+            {% endif %}
+            {% endif %}
+        </div>
+
+        <div class="sidebar-footer mt-auto pt-3 border-top border-secondary border-opacity-10">
+            <div class="px-3 mb-3">
+                <div class="user-profile-box d-flex align-items-center p-2 rounded bg-white bg-opacity-10 border border- border-opacity-25 overflow-hidden">
+                    <div class="text-white opacity-75">
+                        <i class="fas fa-user-circle fa-2x"></i>
+                    </div>
+                    <div class="overflow-hidden ms-2 sidebar-text">
+                        <div class="text-white fw-bold text-truncate small">{{ current_user.username }}</div>
+                        <div class="text-white text-opacity-50 small text-truncate" style="font-size: 0.65rem;">
+                            {{ current_user.role|replace('_', ' ')|title }}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <a href="{{ url_for('auth.logout') }}" class="nav-link text-danger mb-2">
+                <i class="fas fa-sign-out-alt"></i> <span class="sidebar-text">Logout</span>
+            </a>
+        </div>
+    </nav>
+{% endif %}
+
+    <div class="main-content">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="container-fluid px-0 mb-3">
+                {% for category, message in messages %}
+                    <div class="alert alert-{{ category }} alert-dismissible fade show shadow-sm">
+                        {{ message }}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                    </div>
+                {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.js"></script>
+    {% if current_user.is_authenticated %}
+    <script>
+    (function() {
+        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+        if (!csrfToken) return;
+
+        const ensureFormToken = (form) => {
+            if (!form || form.querySelector('input[name="_csrf_token"]')) return;
+            const tokenInput = document.createElement('input');
+            tokenInput.type = 'hidden';
+            tokenInput.name = '_csrf_token';
+            tokenInput.value = csrfToken;
+            form.appendChild(tokenInput);
+        };
+
+        document.querySelectorAll('form').forEach(ensureFormToken);
+        document.addEventListener('submit', (event) => ensureFormToken(event.target), true);
+
+        const originalFetch = window.fetch;
+        window.fetch = function(input, init) {
+            const options = init || {};
+            const method = (options.method || 'GET').toUpperCase();
+            if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+                const headers = new Headers(options.headers || {});
+                if (!headers.has('X-CSRFToken')) {
+                    headers.set('X-CSRFToken', csrfToken);
+                }
+                options.headers = headers;
+            }
+            return originalFetch(input, options);
+        };
+    })();
+    </script>
+    {% endif %}
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>

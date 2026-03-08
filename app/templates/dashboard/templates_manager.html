@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+    @media (max-width: 576px) {
+        .mobile-w-100 { width: 100% !important; }
+    }
+</style>
+<div class="container-fluid">
+    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center mb-4 gap-3">
+        <div class="text-center text-sm-start">
+            <h2 class="fw-bold m-0"><i class="fas fa-object-ungroup text-primary me-2"></i>Templates</h2>
+            <p class="text-muted m-0 small">Design robust canvas layouts and add them directly from Playlist Manager.</p>
+        </div>
+        <button class="btn btn-primary shadow-sm mobile-w-100" data-bs-toggle="modal" data-bs-target="#newTemplateModal">
+            <i class="fas fa-plus me-2"></i> New Design
+        </button>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body p-2 d-flex flex-column flex-md-row justify-content-between align-items-center gap-2">
+            <form method="GET" action="{{ url_for('main.templates_view') }}" class="input-group input-group-sm search-container">
+                <span class="input-group-text bg-white border-end-0"><i class="fas fa-search text-muted"></i></span>
+                <input type="text" name="q" class="form-control border-start-0" placeholder="Search templates..." value="{{ search_query or '' }}">
+            </form>
+
+            <div class="btn-group btn-group-sm mobile-w-100 d-flex" role="group">
+                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+            </div>
+        </div>
+    </div>
+
+    <div id="gridView" class="row g-4 template-container">
+        {% for t in templates %}
+        <div class="col-12 col-md-4 col-xl-3 template-item" data-name="{{ t.name|lower }}">
+            <div class="card h-100 border-0 shadow-sm hover-lift">
+                <div class="ratio bg-white rounded-top border-bottom overflow-hidden d-flex align-items-center justify-content-center" style="--bs-aspect-ratio: {{ (t.height / t.width) * 100 }}%;">
+                    <iframe src="{{ url_for('main.render_template_public', id=t.id) }}" style="width: 100%; height: 100%; pointer-events: none; border: none; background: #fff;" loading="lazy"></iframe>
+                </div>
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-start mb-1">
+                        <h6 class="fw-bold mb-0 text-truncate" style="max-width: 85%;" title="{{ t.name }}">{{ t.name }}</h6>
+                        <div class="dropdown">
+                            <button class="btn btn-link text-muted p-0" data-bs-toggle="dropdown"><i class="fas fa-ellipsis-v"></i></button>
+                            <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0">
+                                <li><a class="dropdown-item py-2" href="{{ url_for('main.render_template_public', id=t.id) }}" target="_blank"><i class="fas fa-eye me-2 text-success"></i>Live Preview</a></li>
+                                <li><a class="dropdown-item py-2" href="{{ url_for('main.edit_template', id=t.id) }}"><i class="fas fa-pen me-2 text-primary"></i>Edit</a></li>
+                                <li>
+                                    <form action="{{ url_for('main.duplicate_template', id=t.id) }}" method="POST">
+                                        <button class="dropdown-item py-2"><i class="fas fa-copy me-2 text-secondary"></i>Duplicate</button>
+                                    </form>
+                                </li>
+                                <li><hr class="dropdown-divider"></li>
+                                <li>
+                                    <form action="{{ url_for('main.delete_template', id=t.id) }}" method="POST" onsubmit="return confirm('Delete template permanently?');">
+                                        <button class="dropdown-item py-2 text-danger"><i class="fas fa-trash-alt me-2"></i>Delete</button>
+                                    </form>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                    {% set mod = template_moderation.get(t.id) if template_moderation else None %}
+                    {% if mod and mod.status == 'pending' %}
+                        <span class="badge bg-warning bg-opacity-10 text-warning border border-warning px-2 py-1 mb-2">
+                            <i class="fas fa-clock me-1"></i> Pending Approval
+                        </span>
+                    {% else %}
+
+                    {% endif %}
+                    <small class="text-muted d-block" style="font-size: 0.72rem;">
+                        <i class="fas fa-user-tag me-1"></i> {{ t.creator.username if t.creator else 'System' }}
+                    </small>
+                    <small class="text-muted d-block mb-3">{{ t.width }}x{{ t.height }} Res</small>
+                    <div class="d-grid">
+                        <a href="{{ url_for('main.edit_template', id=t.id) }}" class="btn btn-sm btn-outline-primary fw-bold">Open Editor</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% else %}
+        <div class="col-12 text-center py-5">
+            <i class="fas fa-object-ungroup fa-3x text-muted opacity-25 mb-3"></i>
+            <h5>No Templates Created</h5>
+            <p class="text-muted">Start designing your first layout.</p>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div id="listView" class="card border-0 shadow-sm d-none template-container">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Template Name</th>
+                        <th class="d-none d-md-table-cell">Created By</th>
+                        <th>Resolution</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for t in templates %}
+                    <tr class="template-item" data-name="{{ t.name|lower }}">
+                        <td class="fw-bold"><i class="fas fa-object-ungroup text-warning me-2"></i>{{ t.name }}</td>
+                        <td class="d-none d-md-table-cell">
+                            <small class="text-muted d-block" style="font-size: 0.7rem;">
+                                <i class="fas fa-user-tag me-1"></i> {{ t.creator.username if t.creator else 'System' }}
+                            </small>
+                        </td>
+                        <td><span class="badge bg-light text-dark border">{{ t.width }}x{{ t.height }}</span></td>
+                        <td class="text-end text-nowrap">
+                            <a href="{{ url_for('main.render_template_public', id=t.id) }}" target="_blank" class="btn btn-sm btn-outline-success me-1" title="Live Preview"><i class="fas fa-eye"></i></a>
+                            <a href="{{ url_for('main.edit_template', id=t.id) }}" class="btn btn-sm btn-outline-primary me-1" title="Edit"><i class="fas fa-pen"></i></a>
+                            <form action="{{ url_for('main.duplicate_template', id=t.id) }}" method="POST" class="d-inline">
+                                <button class="btn btn-sm btn-outline-secondary me-1" title="Duplicate"><i class="fas fa-copy"></i></button>
+                            </form>
+                            <form action="{{ url_for('main.delete_template', id=t.id) }}" method="POST" class="d-inline" onsubmit="return confirm('Delete template permanently?');">
+                                <button class="btn btn-sm btn-outline-danger" title="Delete"><i class="fas fa-trash-alt"></i></button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% if templates_pagination is defined and templates_pagination.pages > 1 %}
+    <div class="d-flex justify-content-center mt-4">
+        <nav aria-label="Templates pages">
+            <ul class="pagination pagination-sm mb-0">
+                <li class="page-item {{ 'disabled' if not templates_pagination.has_prev else '' }}">
+                    {% if templates_pagination.has_prev %}
+                    <a class="page-link" href="{{ url_for('main.templates_view', page=templates_pagination.prev_num, q=search_query) }}">Previous</a>
+                    {% else %}
+                    <span class="page-link">Previous</span>
+                    {% endif %}
+                </li>
+                {% for p in templates_pagination.iter_pages(left_edge=1, right_edge=1, left_current=1, right_current=2) %}
+                    {% if p %}
+                    <li class="page-item {{ 'active' if p == templates_pagination.page else '' }}">
+                        <a class="page-link" href="{{ url_for('main.templates_view', page=p, q=search_query) }}">{{ p }}</a>
+                    </li>
+                    {% else %}
+                    <li class="page-item disabled"><span class="page-link">…</span></li>
+                    {% endif %}
+                {% endfor %}
+                <li class="page-item {{ 'disabled' if not templates_pagination.has_next else '' }}">
+                    {% if templates_pagination.has_next %}
+                    <a class="page-link" href="{{ url_for('main.templates_view', page=templates_pagination.next_num, q=search_query) }}">Next</a>
+                    {% else %}
+                    <span class="page-link">Next</span>
+                    {% endif %}
+                </li>
+            </ul>
+        </nav>
+    </div>
+    {% endif %}
+</div>
+
+<div class="modal fade" id="newTemplateModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <form action="{{ url_for('main.create_template') }}" method="POST" class="modal-content">
+            <div class="modal-header"><h5 class="modal-title">New Canvas Design</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <div class="mb-3"><label class="form-label fw-bold small">Design Name</label><input type="text" name="name" class="form-control" required></div>
+                <div class="row g-2">
+                    <div class="col-6"><label class="form-label fw-bold small">Width (px)</label><input type="number" name="width" value="1920" class="form-control" required></div>
+                    <div class="col-6"><label class="form-label fw-bold small">Height (px)</label><input type="number" name="height" value="1080" class="form-control" required></div>
+                </div>
+            </div>
+            <div class="modal-footer"><button class="btn btn-primary w-100 fw-bold">Open Canvas Editor</button></div>
+        </form>
+    </div>
+</div>
+<script>
+    function switchView(view) {
+        const grid = document.getElementById('gridView');
+        const list = document.getElementById('listView');
+        const btnG = document.getElementById('btnGrid');
+        const btnL = document.getElementById('btnList');
+
+        if (view === 'grid') {
+            grid.classList.remove('d-none');
+            list.classList.add('d-none');
+            btnG.classList.replace('btn-light', 'btn-secondary');
+            btnL.classList.replace('btn-secondary', 'btn-light');
+        } else {
+            list.classList.remove('d-none');
+            grid.classList.add('d-none');
+            btnL.classList.replace('btn-light', 'btn-secondary');
+            btnG.classList.replace('btn-secondary', 'btn-light');
+        }
+    }
+
+</script>
+{% endblock %}

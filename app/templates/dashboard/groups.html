@@ -1,0 +1,274 @@
+{% extends "base.html" %}
+
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/layout-designer.css') }}">
+
+<div class="container-fluid">
+    
+    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center mb-4 gap-3">
+        <div class="text-center text-sm-start">
+            <h2 class="fw-bold m-0"><i class="fas fa-layer-group text-primary me-2"></i>Screen Groups</h2>
+            <p class="text-muted m-0 small">Define layouts and content for multiple screens at once.</p>
+        </div>
+
+        <button class="btn btn-primary shadow-sm mobile-w-100" data-bs-toggle="modal" data-bs-target="#createGroupModal">
+            <i class="fas fa-plus-circle me-2"></i> New Group
+        </button>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm border-start border-4 border-primary h-100">
+                <div class="card-body py-3">
+                    <div class="d-flex flex-column flex-md-row align-items-center text-center text-md-start">
+                        <div class="flex-shrink-0 me-md-3 mb-2 mb-md-0">
+                            <div class="bg-primary bg-opacity-10 rounded-circle p-3 text-primary">
+                                <i class="fas fa-object-group fa-lg"></i>
+                            </div>
+                        </div>
+                        <div>
+                            <div class="fs-4 fw-bold text-dark">{{ groups_total if groups_total is defined else groups|length }}</div>
+                            <div class="text-muted small fw-bold" style="font-size: 0.65rem;">TOTAL GROUPS</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm border-start border-4 border-info h-100">
+                <div class="card-body py-3">
+                    <div class="d-flex flex-column flex-md-row align-items-center text-center text-md-start">
+                        <div class="flex-shrink-0 me-md-3 mb-2 mb-md-0">
+                            <div class="bg-info bg-opacity-10 rounded-circle p-3 text-info">
+                                <i class="fas fa-desktop fa-lg"></i>
+                            </div>
+                        </div>
+                        <div>
+                            {% set ns = namespace(count=0) %}
+                            {% for g in groups %}{% set ns.count = ns.count + g.screens|length %}{% endfor %}
+                            <div class="fs-4 fw-bold text-dark">{{ ns.count }}</div>
+                            <div class="text-muted small fw-bold" style="font-size: 0.65rem;">GROUPED SCREENS</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body p-2 d-flex flex-column flex-md-row justify-content-between align-items-center gap-2">
+            
+            <form method="GET" action="{{ url_for('main.groups_view') }}" class="input-group input-group-sm search-container">
+                <span class="input-group-text bg-white border-end-0"><i class="fas fa-search text-muted"></i></span>
+                <input type="text" name="q" class="form-control border-start-0" placeholder="Search groups..." value="{{ search_query or '' }}">
+            </form>
+
+            <div class="btn-group btn-group-sm mobile-w-100 d-flex" role="group">
+                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+            </div>
+        </div>
+    </div>
+
+<div id="gridView" class="row g-3 g-md-4">
+        {% for g in groups %}
+        <div id="group-{{ g.id }}" class="col-12 col-sm-6 col-lg-4 col-xl-3 group-item" data-name="{{ g.name|lower }}">
+            <div class="card h-100 border-0 shadow-sm hover-lift">
+                <div class="card-header bg-white border-0 d-flex justify-content-end pt-3">
+                    <div class="dropdown">
+                        <button class="btn btn-link text-muted p-0" data-bs-toggle="dropdown"><i class="fas fa-ellipsis-v"></i></button>
+                        <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0">
+                            <li>
+                                <a class="dropdown-item" href="#" 
+                                   data-id="{{ g.id }}" 
+                                   data-action="{{ url_for('main.update_group_details', id=g.id) }}"
+                                   data-name="{{ g.name }}"
+                                   data-global-volume="{{ g.volume if g.volume is defined else 100 }}"
+                                   data-volume-override="{{ g.volume_override }}"
+                                   data-resolution="{{ g.resolution or '1920x1080' }}"
+                                   data-layout='{{ g.layout_config|tojson|safe }}' 
+                                   data-zones='{{ g.zone_map|tojson|safe }}'
+                                   onclick="openManageModal(this)">
+                                    <i class="fas fa-pen me-2 text-secondary"></i>Edit Layout
+                                </a>
+                            </li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li>
+                                <form action="{{ url_for('main.delete_group', id=g.id) }}" method="POST" onsubmit="return confirm('Disband group?');">
+                                    <button class="dropdown-item text-danger"><i class="fas fa-trash-alt me-2"></i>Delete Group</button>
+                                </form>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="card-body text-center pt-0 pb-4 cursor-pointer" 
+                     data-id="{{ g.id }}" 
+                     data-action="{{ url_for('main.update_group_details', id=g.id) }}"
+                     data-name="{{ g.name }}"
+                     data-global-volume="{{ g.volume if g.volume is defined else 100 }}"
+                     data-volume-override="{{ g.volume_override }}"
+                     data-resolution="{{ g.resolution or '1920x1080' }}"
+                     data-layout='{{ g.layout_config|tojson|safe }}' 
+                     data-zones='{{ g.zone_map|tojson|safe }}'
+                     onclick="openManageModal(this)">
+                    
+                    <div class="mb-3 position-relative d-inline-block">
+                        <div class="bg-light rounded-circle p-3 d-flex align-items-center justify-content-center" style="width: 80px; height: 80px;">
+                            <i class="fas fa-layer-group fa-2x text-primary"></i>
+                        </div>
+                        <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-dark border border-white">
+                            {{ g.screens|length }}
+                        </span>
+                    </div>
+                    
+                    <h5 class="fw-bold text-dark text-truncate mb-1">{{ g.name }}</h5>
+                    <small class="text-muted d-block" style="font-size: 0.7rem;">
+                        <i class="fas fa-user-tag me-1"></i> {{ g.creator.username if g.creator else 'System' }}
+                    </small>
+                    {% set mod = group_moderation.get(g.id) if group_moderation else None %}
+                    {% if mod and mod.status == 'pending' %}
+                        <span class="badge bg-warning bg-opacity-10 text-warning border border-warning px-2 py-1 mt-1">
+                            <i class="fas fa-clock me-1"></i> Pending Approval
+                        </span>
+                    {% else %}
+
+                    {% endif %}
+                    <small class="text-muted d-block mb-3" style="font-size: 0.7rem;">
+                        {{ g.resolution or '1920x1080' }}
+                    </small>
+                </div>
+            </div>
+        </div>
+        {% else %}
+        <div class="col-12 text-center py-5">
+            <i class="fas fa-layer-group fa-3x text-muted opacity-25 mb-3"></i>
+            <h5>No Groups Created</h5>
+            <p class="text-muted">Organize screens into groups for synchronized playback.</p>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div id="listView" class="card border-0 shadow-sm d-none group-container">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr><th>Group Name</th><th class="d-none d-md-table-cell">Created By</th><th>Res</th><th>Zones</th><th>Screens</th><th class="text-end">Actions</th></tr>
+                </thead>
+                <tbody>
+                    {% for g in groups %}
+                    <tr class="group-item" data-name="{{ g.name|lower }}">
+                        <td class="fw-bold">
+                            <i class="fas fa-layer-group text-primary me-2"></i> {{ g.name }}
+                            {% set mod = group_moderation.get(g.id) if group_moderation else None %}
+                            {% if mod and mod.status == 'pending' %}
+                                <span class="badge bg-warning bg-opacity-10 text-warning border border-warning ms-1">Pending</span>
+                            {% endif %}
+                        </td>
+                        <td class="d-none d-md-table-cell">
+                            <small class="text-muted d-block" style="font-size: 0.7rem;">
+                                <i class="fas fa-user-tag me-1"></i> {{ g.creator.username if g.creator else 'System' }}
+                            </small>
+                        </td>
+                        <td class="small text-muted">{{ g.resolution or '1920x1080' }}</td>
+                        <td><span class="badge bg-light text-dark border">{{ g.layout_config|length if g.layout_config else 1 }} Zones</span></td>
+                        <td><span class="badge bg-light text-dark border">{{ g.screens|length }} Devices</span></td>
+                        <td class="text-end">
+                            <button class="btn btn-sm btn-outline-secondary me-1" 
+                                    data-id="{{ g.id }}" 
+                                    data-action="{{ url_for('main.update_group_details', id=g.id) }}"
+                                    data-name="{{ g.name }}"
+                                    data-global-volume="{{ g.volume if g.volume is defined else 100 }}"
+                                    data-volume-override="{{ g.volume_override }}"
+                                    data-resolution="{{ g.resolution or '1920x1080' }}"
+                                    data-layout='{{ g.layout_config|tojson|safe }}' 
+                                    data-zones='{{ g.zone_map|tojson|safe }}'
+                                    onclick="openManageModal(this)">
+                                <i class="fas fa-cog"></i>
+                            </button>
+                        </td>
+                    {% else %}
+                    <tr>
+                        <td colspan="6" class="text-center py-5 text-muted">
+                            <i class="fas fa-layer-group fa-2x mb-3 opacity-25"></i>
+                            <p class="m-0">No screen groups created yet.</p>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% if groups_pagination is defined and groups_pagination.pages > 1 %}
+    <div class="d-flex justify-content-center mt-4">
+        <nav aria-label="Groups pages">
+            <ul class="pagination pagination-sm mb-0">
+                <li class="page-item {{ 'disabled' if not groups_pagination.has_prev else '' }}">
+                    {% if groups_pagination.has_prev %}
+                    <a class="page-link" href="{{ url_for('main.groups_view', page=groups_pagination.prev_num, q=search_query) }}">Previous</a>
+                    {% else %}
+                    <span class="page-link">Previous</span>
+                    {% endif %}
+                </li>
+                {% for p in groups_pagination.iter_pages(left_edge=1, right_edge=1, left_current=1, right_current=2) %}
+                    {% if p %}
+                    <li class="page-item {{ 'active' if p == groups_pagination.page else '' }}">
+                        <a class="page-link" href="{{ url_for('main.groups_view', page=p, q=search_query) }}">{{ p }}</a>
+                    </li>
+                    {% else %}
+                    <li class="page-item disabled"><span class="page-link">…</span></li>
+                    {% endif %}
+                {% endfor %}
+                <li class="page-item {{ 'disabled' if not groups_pagination.has_next else '' }}">
+                    {% if groups_pagination.has_next %}
+                    <a class="page-link" href="{{ url_for('main.groups_view', page=groups_pagination.next_num, q=search_query) }}">Next</a>
+                    {% else %}
+                    <span class="page-link">Next</span>
+                    {% endif %}
+                </li>
+            </ul>
+        </nav>
+    </div>
+    {% endif %}
+
+</div>
+
+<div class="modal fade" id="createGroupModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <form action="{{ url_for('main.add_group') }}" method="POST" class="modal-content">
+            <div class="modal-header"><h5 class="modal-title">New Group</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label">Group Name</label>
+                    <input type="text" name="name" class="form-control" placeholder="e.g. Cafeteria Screens" required>
+                </div>
+            </div>
+            <div class="modal-footer"><button class="btn btn-primary w-100">Create</button></div>
+        </form>
+    </div>
+</div>
+
+{% with mode='group' %}
+    {% include 'modals/layout_designer.html' %}
+{% endwith %}
+
+<script src="{{ url_for('static', filename='js/layout-designer.js') }}"></script>
+
+<script>
+    function switchView(view) {
+        const grid = document.getElementById('gridView');
+        const list = document.getElementById('listView');
+        const btnG = document.getElementById('btnGrid');
+        const btnL = document.getElementById('btnList');
+        if (view === 'grid') {
+            grid.classList.remove('d-none'); list.classList.add('d-none');
+            btnG.classList.replace('btn-light', 'btn-secondary'); btnL.classList.replace('btn-secondary', 'btn-light');
+        } else {
+            list.classList.remove('d-none'); grid.classList.add('d-none');
+            btnL.classList.replace('btn-light', 'btn-secondary'); btnG.classList.replace('btn-secondary', 'btn-light');
+        }
+    }
+
+</script>
+{% endblock %}

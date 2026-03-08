@@ -1,0 +1,599 @@
+{% extends "base.html" %}
+
+{% block content %}
+<script>
+    // 1. Pass the CURRENT FOLDER ID to JS (so uploads know where they are going)
+    window.currentFolderId = {{ current_folder.id if current_folder else 'null' }};
+
+    // 2. Pass existing files IN THIS VIEW to JS for duplicate checking
+    // We use tojson to safely handle special characters like quotes
+    window.existingMediaObjects = [
+        {% for item in media %}
+            { "id": {{ item.id }}, "name": {{ item.name | tojson | safe }} },
+        {% endfor %}
+    ];
+</script>
+<style>
+    /* CUSTOM MOBILE STYLES */
+    @media (max-width: 768px) {
+        .search-form { width: 100% !important; }
+        .breadcrumb-container { width: 100%; }
+        .mobile-stack { flex-direction: column !important; align-items: stretch !important; }
+        
+        /* Force container to be full width on mobile */
+        .mobile-full-width { width: 100% !important; }
+        
+        /* Make buttons stretch evenly on mobile */
+        .mobile-btn-fill { flex: 1 1 auto; }
+    }
+
+    .library-scroll-area {
+        max-height: 62vh;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+</style>
+
+<div class="container-fluid position-relative">
+    
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-center mb-3 gap-3">
+        
+        <div class="text-center text-md-start">
+            <h2 class="fw-bold m-0"><i class="fas fa-images text-primary me-2"></i>Library</h2>
+        </div>
+
+        <div class="d-flex gap-2 mobile-full-width">
+            <button class="btn btn-outline-secondary mobile-btn-fill" data-bs-toggle="modal" data-bs-target="#newFolderModal" title="New Folder">
+                <i class="fas fa-folder-plus"></i>
+            </button>
+            
+            <button class="btn btn-primary mobile-btn-fill" data-bs-toggle="modal" data-bs-target="#uploadModal">
+                <i class="fas fa-cloud-upload-alt me-2"></i> Add
+            </button>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body p-2 d-flex mobile-stack flex-row justify-content-between align-items-center gap-3">
+            
+            <div class="d-flex align-items-center gap-3 flex-grow-1 breadcrumb-container">
+                {% if current_folder or search_query %}
+                    <a href="{{ url_for('main.library', folder_id=parent_id) }}" class="btn btn-light btn-sm border shadow-sm flex-shrink-0">
+                        <i class="fas fa-level-up-alt"></i>
+                    </a>
+                {% endif %}
+
+                <nav aria-label="breadcrumb" class="w-100">
+                    <ol class="breadcrumb mb-0 flex-nowrap align-items-center">
+                        <li class="breadcrumb-item">
+                            <a href="{{ url_for('main.library') }}" class="text-decoration-none fw-bold text-secondary">
+                                <i class="fas fa-home"></i>
+                            </a>
+                        </li>
+                    
+                        {% if current_folder %}
+                            <li class="breadcrumb-item active" aria-current="page">
+                                <span class="breadcrumb-pill shadow-sm" title="{{ current_folder.name }}">
+                                    <i class="fas fa-folder-open"></i> {{ current_folder.name }}
+                                </span>
+                            </li>
+                        {% endif %}
+                        
+                        {% if search_query %}
+                            <li class="breadcrumb-item active">
+                                <span class="breadcrumb-pill bg-warning bg-opacity-10 text-warning border-warning border-opacity-25">
+                                    <i class="fas fa-search"></i> "{{ search_query }}"
+                                </span>
+                            </li>
+                        {% endif %}
+                    </ol>
+                </nav>
+            </div>
+
+            <div class="d-flex gap-2 align-items-center flex-shrink-0 mobile-full-width justify-content-between justify-content-md-end">
+                
+                <div id="bulkActions" class="d-none align-items-center">
+                    <span class="text-muted small me-2 d-none d-md-inline bulk-select-text">
+                        <span id="selectedCount" class="fw-bold text-dark">0</span> selected
+                    </span>
+                    
+                    <div class="btn-group shadow-sm me-2">
+                        <button type="button" class="btn btn-light btn-sm border fw-bold text-dark" onclick="openMoveModal()" title="Move to Folder">
+                            <i class="fas fa-folder-open text-warning me-1"></i> <span class="d-none d-sm-inline">Move</span>
+                        </button>
+                        <button type="button" class="btn btn-danger btn-sm fw-bold" onclick="submitBulkDelete()" title="Delete Selected">
+                            <i class="fas fa-trash-alt me-1"></i> <span class="d-none d-sm-inline">Delete</span>
+                        </button>
+                    </div>
+
+                    <div class="vr me-2 text-muted bulk-separator"></div>
+                </div>
+
+                <form action="{{ url_for('main.library') }}" method="GET" class="d-flex search-form flex-grow-1 flex-md-grow-0">
+                    {% if current_folder %}
+                        <input type="hidden" name="folder_id" value="{{ current_folder.id }}">
+                    {% endif %}
+                    <div class="input-group input-group-sm shadow-sm">
+                        <span class="input-group-text bg-white border-end-0 ps-2"><i class="fas fa-search text-muted small"></i></span>
+                        <input type="text" name="q" class="form-control border-start-0" placeholder="Search..." value="{{ search_query }}">
+                    </div>
+                </form>
+
+                <div class="btn-group btn-group-sm shadow-sm ms-2" role="group">
+                    <button type="button" class="btn btn-secondary" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                    <button type="button" class="btn btn-light border" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {% if folders %}
+    <div class="library-scroll-area mb-4 pe-1">
+    <div class="row g-3">
+        {% for folder in folders %}
+        <div class="col-6 col-md-4 col-lg-3 col-xl-2">
+            <div class="card h-100 border-0 shadow-sm position-relative folder-card">
+                
+                <a href="{{ url_for('main.library', folder_id=folder.id) }}" class="text-decoration-none bg-light border-bottom rounded-top d-flex align-items-center justify-content-center py-4">
+                    <i class="fas fa-folder fa-4x text-warning"></i>
+                </a>
+
+                <div class="card-body p-2 d-flex flex-column">
+                    <div class="d-flex justify-content-between align-items-start">
+                        <h6 class="text-truncate small fw-bold mb-1 w-100" title="{{ folder.name }}">{{ folder.name }}</h6>
+                    </div>
+
+                    <div class="mt-auto d-flex justify-content-between align-items-end">
+                        <div class="d-flex flex-column" style="width: 60%;">
+                            <small class="text-muted file-type-label">FOLDER</small>
+                            <small class="text-muted text-truncate" style="font-size: 0.65rem;">
+                                <i class="fas fa-user-tag me-1"></i> {{ folder.creator.username if folder.creator else 'Unknown' }}
+                            </small>
+                        </div>
+
+                        <div class="d-flex gap-1">
+                            <button class="btn btn-light btn-sm border p-1 btn-icon-square-sm" 
+                                    onclick="event.preventDefault(); openRenameFolderModal({{ folder.id }}, '{{ folder.name }}')">
+                                <i class="fas fa-pen fa-xs text-muted"></i>
+                            </button>
+                            
+                            <form action="{{ url_for('main.delete_folder', id=folder.id) }}" method="POST" 
+                                  onsubmit="event.stopPropagation(); return confirm('⚠️ Delete folder and ALL contents?');">
+                                <button class="btn btn-light btn-sm border p-1 text-danger btn-icon-square-sm">
+                                    <i class="fas fa-trash-alt fa-xs"></i>
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    </div>
+    {% endif %}
+
+    {% if not folders and not media %}
+    <div class="row justify-content-center my-5">
+        <div class="col-md-8 col-lg-6">
+            <div class="empty-state-box text-center p-5 cursor-pointer" onclick="new bootstrap.Modal(document.getElementById('uploadModal')).show()">
+                <div class="empty-icon-circle text-primary">
+                    <i class="fas fa-cloud-upload-alt fa-3x"></i>
+                </div>
+                <h4 class="fw-bold text-dark">It's empty here</h4>
+                <p class="text-muted mb-4">
+                    {% if search_query %}
+                        No results found for "<strong>{{ search_query }}</strong>".
+                    {% else %}
+                        Drag and drop files anywhere to upload, or create a new folder to get started.
+                    {% endif %}
+                </p>
+                
+                {% if not search_query %}
+                <div class="d-flex justify-content-center gap-2">
+                    <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#uploadModal" onclick="event.stopPropagation()">
+                        <i class="fas fa-plus me-2"></i>Add Content
+                    </button>
+                    <button class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#newFolderModal" onclick="event.stopPropagation()">
+                        <i class="fas fa-folder-plus me-2"></i>New Folder
+                    </button>
+                </div>
+                {% else %}
+                    <a href="{{ url_for('main.library') }}" class="btn btn-secondary" onclick="event.stopPropagation()">Clear Search</a>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    {% else %}
+
+    <div id="gridView" class="row g-3 g-md-4 view-container library-scroll-area pe-1">
+        {% for item in media %}
+            <div class="col-6 col-md-4 col-lg-3 col-xl-2">
+                <div class="card h-100 border-0 shadow-sm position-relative selection-card" 
+                     id="card-{{ item.id }}" 
+                     onclick="toggleSelect({{ item.id }})">
+
+                    <div class="position-absolute top-0 start-0 p-2 z-3">
+                        <input type="checkbox" class="form-check-input shadow-sm grid-checkbox visual-checkbox" id="chk-grid-{{ item.id }}" disabled>
+                    </div>
+
+                    <div class="ratio ratio-16x9 bg-light border-bottom rounded-top overflow-hidden preview-trigger"
+                         onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'template', 'youtube', 'qr']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
+
+                        {% if item.file_type == 'image' %}
+                            <img src="{{ r2_domain }}/{{ item.filename }}" class="media-cover">
+                        {% elif item.file_type == 'video' %}
+                            <video src="{{ r2_domain }}/{{ item.filename }}#t=0.5" class="w-100 h-100 media-cover"></video>
+                            <div class="media-badge-wrapper"><div class="media-badge-box badge-video shadow-sm"><i class="fas fa-video"></i></div></div>
+                        {% elif item.file_type == 'youtube' %}
+                            <img src="https://img.youtube.com/vi/{{ item.filename }}/mqdefault.jpg" class="media-cover">
+                            <div class="media-badge-wrapper"><div class="media-badge-box badge-youtube shadow-sm"><i class="fab fa-youtube"></i></div></div>
+                        {% elif item.file_type == 'qr' %}
+                            <img src="https://api.qrserver.com/v1/create-qr-code/?size=500x500&data={{ item.filename | urlencode }}" class="media-cover">
+                            <div class="media-badge-wrapper"><div class="media-badge-box shadow-sm bg-dark text-white"><i class="fas fa-qrcode"></i></div></div>
+                        {% elif item.file_type in ['web', 'template'] %}
+                            <div class="w-100 h-100 position-relative overflow-hidden" style="pointer-events: none;">
+                                <iframe src="{{ item.filename }}" style="width: 400%; height: 400%; border: none; transform: scale(0.25); transform-origin: 0 0; position: absolute; top: 0; left: 0;" tabindex="-1" loading="lazy"></iframe>
+                            </div>
+                            <div class="media-badge-wrapper"><div class="media-badge-box shadow-sm bg-info text-white"><i class="fas fa-globe"></i></div></div>
+                        {% else %}
+                            <div class="d-flex align-items-center justify-content-center h-100 bg-white text-secondary">
+                                <i class="fas fa-file-alt fa-3x"></i>
+                            </div>
+                        {% endif %}
+                    </div>
+
+                    <div class="card-body p-2 d-flex flex-column">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <h6 class="text-truncate small fw-bold mb-1 w-100" title="{{ item.name }}">{{ item.name }}</h6>
+                        </div>
+
+                        <div class="mt-auto d-flex justify-content-between align-items-end">
+                            <div class="d-flex flex-column" style="width: 60%;">
+                                <small class="text-muted file-type-label">{{ item.file_type|upper }}</small>
+                                <small class="text-muted text-truncate" style="font-size: 0.65rem;">
+                                    <i class="fas fa-user-tag me-1"></i> {{ item.uploader.username if item.uploader else 'Unknown' }}
+                                </small>
+                            </div>
+
+                            <div class="d-flex gap-1">
+                                <button class="btn btn-light btn-sm border p-1 btn-icon-square-sm" 
+                                        onclick="openRenameModal(event, {{ item.id }}, '{{ item.name }}', '{{ item.file_type }}', '{{ item.filename }}')">
+                                    <i class="fas fa-pen fa-xs text-muted"></i>
+                                </button>
+
+                                <form action="{{ url_for('main.delete_media', id=item.id) }}" method="POST" 
+                                      onsubmit="event.stopPropagation(); return confirm('Delete this item?');">
+                                    <button class="btn btn-light btn-sm border p-1 text-danger btn-icon-square-sm">
+                                        <i class="fas fa-trash-alt fa-xs"></i>
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        {% endfor %}
+    </div>
+
+    <div id="listView" class="view-container d-none {{ 'card border-0 shadow-sm' if media else '' }} library-scroll-area">
+        {% if media %}
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th style="width: 40px;"></th>
+                        <th style="width: 80px;">Preview</th>
+                        <th>Name</th>
+                        <th class="d-none d-md-table-cell">Uploaded By</th>
+                        <th class="d-none d-md-table-cell">Date</th>
+                        <th class="text-end">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in media %}
+                    <tr id="row-{{ item.id }}" onclick="toggleSelect({{ item.id }})" class="cursor-pointer">
+                        <td><input type="checkbox" class="form-check-input visual-checkbox" id="chk-list-{{ item.id }}" disabled></td>
+                        <td onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'template', 'youtube', 'qr']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
+                            {% if item.file_type == 'image' %}
+                                <img src="{{ r2_domain }}/{{ item.filename }}" class="rounded object-fit-cover border list-thumbnail-container">
+                            {% elif item.file_type == 'video' %}
+                                <video src="{{ r2_domain }}/{{ item.filename }}#t=0.5" class="rounded object-fit-cover border bg-dark list-thumbnail-container" preload="metadata"></video>
+                            {% elif item.file_type == 'youtube' %}
+                                 <img src="https://img.youtube.com/vi/{{ item.filename }}/default.jpg" class="rounded object-fit-cover border list-thumbnail-container">
+                            {% elif item.file_type == 'qr' %}
+                                <img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data={{ item.filename | urlencode }}" class="rounded object-fit-cover border list-thumbnail-container">
+                            {% elif item.file_type in ['web', 'template'] %}
+                                <div class="bg-light border rounded overflow-hidden position-relative list-thumbnail-container" style="pointer-events: none;">
+                                    <iframe src="{{ item.filename }}" style="width: 400%; height: 400%; border: none; transform: scale(0.25); transform-origin: 0 0; position: absolute; top: 0; left: 0;" tabindex="-1" loading="lazy"></iframe>
+                                </div>
+                            {% else %}
+                                <div class="bg-light border rounded d-flex align-items-center justify-content-center list-thumbnail-container">
+                                    <i class="fas fa-file-alt text-muted"></i>
+                                </div>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <div class="text-truncate" style="max-width: 150px;" title="{{ item.name }}">{{ item.name }}</div>
+                            <div class="d-md-none text-muted small" style="font-size: 0.7rem;">{{ item.created_at.strftime('%Y-%m-%d') }}</div>
+                        </td>
+                        <td class="d-none d-md-table-cell">
+                            <small class="text-muted d-block" style="font-size: 0.7rem;"><i class="fas fa-user-tag me-1"></i> {{ item.uploader.username if item.uploader else 'Unknown' }}</small>
+                        </td>
+                        <td class="small text-muted d-none d-md-table-cell">{{ item.created_at.strftime('%Y-%m-%d') }}</td>
+                        <td class="text-end">
+                             <button class="btn btn-sm btn-outline-secondary border-0 me-1" onclick="openRenameModal(event, {{ item.id }}, '{{ item.name }}', '{{ item.file_type }}', '{{ item.filename }}')"><i class="fas fa-pen"></i></button>
+                             <form action="{{ url_for('main.delete_media', id=item.id) }}" method="POST" class="d-inline" onsubmit="event.stopPropagation(); return confirm('Delete?');">
+                                <button class="btn btn-sm btn-outline-danger border-0"><i class="fas fa-trash-alt"></i></button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </div>
+    {% endif %}
+</div>
+
+<div id="globalDropOverlay" class="d-none position-fixed top-0 start-0 w-100 h-100 bg-primary bg-opacity-75 z-index-modal d-flex justify-content-center align-items-center" style="z-index: 1060; backdrop-filter: blur(3px);">
+    <div class="text-center text-white p-5 border border-3 border-white rounded-3 border-dashed">
+        <i class="fas fa-cloud-upload-alt fa-5x mb-3"></i>
+        <h2 class="fw-bold">Drop files to upload</h2>
+        <p class="fs-5">Uploading to: <strong>{{ current_folder.name if current_folder else 'Root Folder' }}</strong></p>
+    </div>
+</div>
+
+<div class="modal fade" id="uploadModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered"> <div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title">Add Content</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <ul class="nav nav-tabs nav-fill mb-3" role="tablist">
+                    <li class="nav-item">
+                        <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabFile">
+                            <i class="fas fa-file-upload me-2"></i>File
+                        </button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabYT">
+                            <i class="fab fa-youtube me-2"></i>YouTube
+                        </button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabWeb">
+                            <i class="fas fa-globe me-2"></i>Website
+                        </button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabQR">
+                            <i class="fas fa-qrcode me-2"></i>QR Code
+                        </button>
+                    </li>
+                </ul>
+                <div class="tab-content">
+                    
+<div class="tab-pane fade show active" id="tabFile">
+                        <form action="{{ url_for('main.upload') }}" method="POST" enctype="multipart/form-data" onsubmit="handleRealUpload(event)">
+                            <input type="hidden" name="folder_id" value="{{ current_folder.id if current_folder else '' }}">
+                            
+                            <div id="uploadAlertContainer"></div>
+                            
+                            <div class="drop-zone p-5 bg-light border border-2 border-dashed rounded text-center mb-3 position-relative" id="dropArea">
+                                <div class="dz-message pointer-events-none">
+                                    <i class="fas fa-cloud-upload-alt fa-3x text-secondary mb-2"></i>
+                                    <h6 class="fw-bold text-dark mb-1">Drag & Drop files here</h6>
+                                    <small class="text-muted">or click to browse</small>
+                                </div>
+                                <div class="dz-preview d-none pointer-events-none">
+                                    <i class="fas fa-file-import fa-3x text-primary mb-2"></i>
+                                    <h6 class="fw-bold text-primary mb-1"><span id="fileCount">0</span> files selected</h6>
+                                    <small class="text-muted">Ready to upload</small>
+                                </div>
+                                <input type="file" name="file" id="modalFileInput" 
+                                       class="position-absolute top-0 start-0 w-100 h-100 opacity-0 cursor-pointer" 
+                                       required multiple 
+                                       accept=".png,.jpg,.jpeg,.gif,.mp4,.mov,.webm,.pdf" 
+                                       onclick="this.value=null" 
+                                       onchange="handleFileSelect(this)">
+                            </div>
+                        
+                            <div class="alert alert-info py-2 small mb-3 d-flex align-items-center">
+                                <i class="fas fa-info-circle fa-lg me-2"></i> 
+                                <div>
+                                    <strong>Allowed Formats:</strong><br>
+                                    Images: .jpg, .png, .gif, .webp<br>
+                                    Videos: .mp4, .mov, .avi, .mpeg
+                                </div>
+                            </div>
+
+                            <div id="uploadProgressContainer" class="d-none mb-3">
+                                <div class="d-flex justify-content-between small fw-bold mb-1">
+                                    <span>Uploading...</span>
+                                    <span id="uploadPercent">0%</span>
+                                </div>
+                                <div class="progress" style="height: 10px;">
+                                    <div id="uploadProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" role="progressbar" style="width: 0%"></div>
+                                </div>
+                                <small class="text-muted d-block mt-1 text-center fst-italic" id="uploadStatusText">Please wait, optimizing video...</small>
+                            </div>
+
+                            <button type="submit" id="btnUpload" class="btn btn-primary w-100 py-2 fw-bold">Upload to Library</button>
+                        </form>
+                    </div>
+
+                     <div class="tab-pane fade" id="tabYT">
+                        <form action="{{ url_for('main.upload') }}" method="POST">
+                            <input type="hidden" name="folder_id" value="{{ current_folder.id if current_folder else '' }}">
+                            <div class="mb-3">
+                                <label class="form-label small text-muted">Display Name</label>
+                                <input type="text" name="youtube_name" class="form-control" placeholder="e.g. Product Demo" required>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label small text-muted">YouTube Link</label>
+                                <input type="text" name="youtube_url" class="form-control" placeholder="https://youtube.com/watch?v=..." required>
+                            </div>
+                            <button class="btn btn-danger w-100 text-white"><i class="fab fa-youtube me-2"></i> Add Video</button>
+                        </form>
+                    </div>
+                    <div class="tab-pane fade" id="tabWeb">
+                        <form action="{{ url_for('main.upload') }}" method="POST">
+                            <input type="hidden" name="folder_id" value="{{ current_folder.id if current_folder else '' }}">
+                            <div class="mb-3">
+                                <label class="form-label small text-muted">Display Name</label>
+                                <input type="text" name="url_name" class="form-control" placeholder="e.g. Dashboard" required>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label small text-muted">URL</label>
+                                <input type="url" name="url" class="form-control" placeholder="https://..." required>
+                            </div>
+                            <button class="btn btn-primary w-100">Save Website</button>
+                        </form>
+                    </div>
+                    <div class="tab-pane fade" id="tabQR">
+                        <form action="{{ url_for('main.upload') }}" method="POST">
+                            <input type="hidden" name="folder_id" value="{{ current_folder.id if current_folder else '' }}">
+                            <div class="mb-3">
+                                <label class="form-label small text-muted">Display Name</label>
+                                <input type="text" name="qr_name" class="form-control" placeholder="e.g. Event Check-in QR" required>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label small text-muted">QR Content (URL or Text)</label>
+                                <textarea name="qr_data" class="form-control" rows="3" placeholder="https://example.com/register" required></textarea>
+                            </div>
+                            <button class="btn btn-dark w-100"><i class="fas fa-qrcode me-2"></i>Generate QR Item</button>
+                        </form>
+                    </div>
+                </div>
+                <div class="alert alert-light border small mt-3 mb-0">
+                    <i class="fas fa-folder me-1"></i> Saving to: <strong>{{ current_folder.name if current_folder else 'Root' }}</strong>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="moveModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-dialog-centered"> 
+        <form action="{{ url_for('main.move_media') }}" method="POST" class="modal-content" id="moveForm" onsubmit="handleMoveSubmit(event)">
+            <div class="modal-header">
+                <h5 class="modal-title">Move Items</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <label class="form-label">Select Destination:</label>
+                <select name="target_folder_id" class="form-select">
+                    <option value="">(Root Folder)</option>
+                    {% for f in move_folders %}
+                        <option value="{{ f.id }}">{{ f.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="modal-footer">
+                <button type="submit" id="btnMoveSubmit" class="btn btn-secondary w-100">Move Here</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="renameModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <form id="renameForm" method="POST" class="modal-content" onsubmit="handleRenameSubmit(event)">
+            <div class="modal-header border-0 pb-0">
+                <h6 class="modal-title fw-bold">Rename Item</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-2">
+                    <input type="text" name="name" id="renameInput" class="form-control" required>
+                </div>
+                
+                <div id="urlEditGroup" class="d-none">
+                    <input type="text" name="url" id="urlInput" class="form-control form-control-sm" placeholder="URL / Video Link">
+                </div>
+            </div>
+            <div class="modal-footer border-0 pt-0">
+                <button class="btn btn-primary w-100">Save</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="previewModal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content bg-dark">
+            <div class="modal-header border-0 pb-0">
+                <h6 class="modal-title text-white" id="previewTitle">Preview</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-0 d-flex justify-content-center align-items-center preview-modal-body">
+                <div id="previewContent" class="w-100 h-100 d-flex justify-content-center align-items-center"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="newFolderModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-dialog-centered"> <form action="{{ url_for('main.create_folder') }}" method="POST" class="modal-content">
+            <div class="modal-header"><h5 class="modal-title">New Folder</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <input type="hidden" name="parent_id" value="{{ current_folder.id if current_folder else '' }}">
+                <input type="text" name="name" class="form-control" placeholder="Folder Name" required>
+            </div>
+            <div class="modal-footer"><button class="btn btn-primary w-100">Create</button></div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="renameFolderModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <form id="renameFolderForm" method="POST" class="modal-content">
+            <div class="modal-header border-0 pb-0">
+                <h6 class="modal-title fw-bold">Rename Folder</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <input type="text" name="name" id="renameFolderInput" class="form-control" required>
+            </div>
+            <div class="modal-footer border-0 pt-0">
+                <button class="btn btn-primary w-100">Save</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+
+<div class="modal fade" id="conflictModal" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-warning bg-opacity-10 border-0">
+                <h6 class="modal-title fw-bold text-warning-emphasis">
+                    <i class="fas fa-exclamation-triangle me-2"></i>Duplicate File
+                </h6>
+            </div>
+            <div class="modal-body text-center p-4">
+                <div class="mb-3">
+                    <i class="fas fa-file-alt fa-3x text-muted mb-3"></i>
+                    <p class="mb-1">A file named <strong id="conflictFileName" class="text-dark"></strong> already exists.</p>
+                    <small class="text-muted">How would you like to handle this?</small>
+                </div>
+                
+                <div class="d-grid gap-2">
+                    <button class="btn btn-primary" id="btnKeepBoth">
+                        <i class="fas fa-copy me-2"></i>Keep Both <small class="opacity-75">(Rename New)</small>
+                    </button>
+                    <button class="btn btn-outline-danger" id="btnReplace">
+                        <i class="fas fa-sync-alt me-2"></i>Replace Existing <small class="opacity-75">(Delete Old)</small>
+                    </button>
+                    <button class="btn btn-link text-muted text-decoration-none" id="btnSkip">
+                        Cancel upload for this file
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<form id="bulkDeleteForm" action="{{ url_for('main.bulk_delete_media') }}" method="POST" class="d-none"></form>
+
+<script src="{{ url_for('static', filename='js/library.js') }}"></script>
+{% endblock %}

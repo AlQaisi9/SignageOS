@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+
+{% block content %}
+<style>
+    @media (max-width: 576px) {
+        .mobile-w-100 { width: 100% !important; }
+    }
+</style>
+
+<div class="container-fluid">
+    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center mb-4 gap-3">
+        <div class="text-center text-sm-start">
+            <h2 class="fw-bold m-0"><i class="fas fa-poll text-primary me-2"></i>Surveys</h2>
+            <p class="text-muted m-0 small">Create dynamic forms and feedback surveys.</p>
+        </div>
+        <a href="{{ url_for('main.survey_builder') }}" class="btn btn-primary shadow-sm mobile-w-100">
+            <i class="fas fa-plus me-2"></i> Create New Survey
+        </a>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body p-2 d-flex flex-column flex-md-row justify-content-between align-items-center gap-2">
+            <form method="GET" action="{{ url_for('main.surveys_view') }}" class="input-group input-group-sm search-container">
+                <span class="input-group-text bg-white border-end-0"><i class="fas fa-search text-muted"></i></span>
+                <input type="text" name="q" class="form-control border-start-0" placeholder="Search surveys..." value="{{ search_query or '' }}">
+            </form>
+
+            <div class="btn-group btn-group-sm mobile-w-100 d-flex" role="group">
+                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+            </div>
+        </div>
+    </div>
+
+    <div id="gridView" class="row g-4 survey-container">
+        {% for s in surveys %}
+        <div class="col-12 col-md-6 col-lg-4 survey-item" data-name="{{ s.title|lower }}">
+            <div class="card h-100 border-0 shadow-sm hover-lift">
+                <div class="card-body d-flex flex-column">
+                    <div class="d-flex justify-content-between align-items-start mb-3">
+                        <div class="d-flex flex-column w-100">
+                            <div class="d-flex align-items-center mb-1 flex-wrap gap-1">
+                                <span class="badge bg-primary bg-opacity-10 text-primary">ID: {{ s.id }}</span>
+                                <span class="badge {{ 'bg-success' if s.active else 'bg-secondary' }} text-white">
+                                    {{ 'Active' if s.active else 'Closed' }}
+                                </span>
+                            </div>
+                            <small class="text-muted text-truncate" style="font-size: 0.75rem;">
+                                <i class="fas fa-user-tag me-1"></i> 
+                                {{ s.creator.username if s.creator else 'System' }}
+                            </small>
+                            {% set mod = survey_moderation.get(s.id) if survey_moderation else None %}
+                            {% if mod and mod.status == 'pending' %}
+                                <span class="badge bg-warning bg-opacity-10 text-warning border border-warning px-2 py-1 mt-1">
+                                    <i class="fas fa-clock me-1"></i> Pending Approval
+                                </span>
+                            {% else %}
+
+                            {% endif %}
+                        </div>
+                        <div class="dropdown">
+                            <button class="btn btn-link text-muted p-0" data-bs-toggle="dropdown"><i class="fas fa-ellipsis-v"></i></button>
+                            <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0">
+                                <li><a class="dropdown-item py-2" href="{{ url_for('main.survey_results', id=s.id) }}"><i class="fas fa-chart-bar me-2 text-primary"></i>Results</a></li>
+                                <li><a class="dropdown-item py-2" href="{{ url_for('main.edit_survey', id=s.id) }}"><i class="fas fa-pen me-2 text-secondary"></i>Edit</a></li>
+                                <li><button type="button" class="dropdown-item py-2" onclick="copyLink('{{ url_for('main.public_survey', id=s.id, _external=True) }}')"><i class="fas fa-link me-2 text-info"></i>Copy Link</button></li>
+                                <li><hr class="dropdown-divider"></li>
+                                <li>
+                                    <form action="{{ url_for('main.delete_survey', id=s.id) }}" method="POST" onsubmit="return confirm('Delete survey?');">
+                                        <button class="dropdown-item text-danger py-2"><i class="fas fa-trash-alt me-2"></i>Delete</button>
+                                    </form>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                    
+                    <h5 class="fw-bold mb-1 text-truncate">{{ s.title }}</h5>
+                    <p class="text-muted small mb-3 text-truncate">{{ s.description or 'No description provided.' }}</p>
+                    
+                    <div class="d-flex align-items-center gap-3 mt-auto bg-light p-2 rounded border">
+                        <div class="bg-white p-1 rounded border flex-shrink-0">
+                            <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data={{ url_for('main.public_survey', id=s.id, _external=True) }}" alt="QR" width="60" height="60">
+                        </div>
+                        <div class="flex-grow-1 overflow-hidden">
+                            <div class="h4 fw-bold mb-0 text-primary">{{ s.responses|length }}</div>
+                            <small class="text-muted fw-bold text-uppercase" style="font-size: 0.65rem; letter-spacing: 0.5px;">Total Responses</small>
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer bg-white border-0 pt-0">
+                    <a href="{{ url_for('main.survey_results', id=s.id) }}" class="btn btn-sm btn-outline-primary w-100 fw-bold" title="View Results">
+                        <i class="fas fa-chart-bar"></i> Results
+                    </a>
+                </div>
+            </div>
+        </div>
+        {% else %}
+        <div class="col-12 text-center py-5">
+            <i class="fas fa-poll fa-3x text-muted opacity-25 mb-3"></i>
+            <h5>No Surveys Yet</h5>
+            <p class="text-muted">Create a survey to generate a QR code for your screens.</p>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div id="listView" class="card border-0 shadow-sm d-none survey-container">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Survey</th>
+                        <th>Status</th>
+                        <th>Responses</th>
+                        <th class="d-none d-md-table-cell">Created By</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for s in surveys %}
+                    <tr class="survey-item" data-name="{{ s.title|lower }}">
+                        <td class="fw-bold"><i class="fas fa-poll text-primary me-2"></i>{{ s.title }}</td>
+                        <td><span class="badge {{ 'bg-success' if s.active else 'bg-secondary' }}">{{ 'Active' if s.active else 'Closed' }}</span></td>
+                        <td><span class="badge bg-light text-dark border">{{ s.responses|length }}</span></td>
+                        <td class="d-none d-md-table-cell">
+                            <small class="text-muted d-block" style="font-size: 0.7rem;">
+                                <i class="fas fa-user-tag me-1"></i> {{ s.creator.username if s.creator else 'System' }}
+                            </small>
+                        </td>
+                        <td class="text-end text-nowrap">
+                            <a href="{{ url_for('main.survey_results', id=s.id) }}" class="btn btn-sm btn-outline-primary me-1" title="Results"><i class="fas fa-chart-bar"></i></a>
+                            <a href="{{ url_for('main.edit_survey', id=s.id) }}" class="btn btn-sm btn-outline-secondary me-1" title="Edit"><i class="fas fa-pen"></i></a>
+                            <button type="button" class="btn btn-sm btn-outline-info me-1" onclick="copyLink('{{ url_for('main.public_survey', id=s.id, _external=True) }}')" title="Copy Link"><i class="fas fa-link"></i></button>
+                            <form action="{{ url_for('main.delete_survey', id=s.id) }}" method="POST" class="d-inline" onsubmit="return confirm('Delete survey?');">
+                                <button class="btn btn-sm btn-outline-danger" title="Delete"><i class="fas fa-trash-alt"></i></button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% if surveys_pagination is defined and surveys_pagination.pages > 1 %}
+    <div class="d-flex justify-content-center mt-4">
+        <nav aria-label="Surveys pages">
+            <ul class="pagination pagination-sm mb-0">
+                <li class="page-item {{ 'disabled' if not surveys_pagination.has_prev else '' }}">
+                    {% if surveys_pagination.has_prev %}
+                    <a class="page-link" href="{{ url_for('main.surveys_view', page=surveys_pagination.prev_num, q=search_query) }}">Previous</a>
+                    {% else %}
+                    <span class="page-link">Previous</span>
+                    {% endif %}
+                </li>
+                {% for p in surveys_pagination.iter_pages(left_edge=1, right_edge=1, left_current=1, right_current=2) %}
+                    {% if p %}
+                    <li class="page-item {{ 'active' if p == surveys_pagination.page else '' }}">
+                        <a class="page-link" href="{{ url_for('main.surveys_view', page=p, q=search_query) }}">{{ p }}</a>
+                    </li>
+                    {% else %}
+                    <li class="page-item disabled"><span class="page-link">…</span></li>
+                    {% endif %}
+                {% endfor %}
+                <li class="page-item {{ 'disabled' if not surveys_pagination.has_next else '' }}">
+                    {% if surveys_pagination.has_next %}
+                    <a class="page-link" href="{{ url_for('main.surveys_view', page=surveys_pagination.next_num, q=search_query) }}">Next</a>
+                    {% else %}
+                    <span class="page-link">Next</span>
+                    {% endif %}
+                </li>
+            </ul>
+        </nav>
+    </div>
+    {% endif %}
+</div>
+<script>
+function switchView(view) {
+    const grid = document.getElementById('gridView');
+    const list = document.getElementById('listView');
+    const btnG = document.getElementById('btnGrid');
+    const btnL = document.getElementById('btnList');
+
+    if (view === 'grid') {
+        grid.classList.remove('d-none');
+        list.classList.add('d-none');
+        btnG.classList.replace('btn-light', 'btn-secondary');
+        btnL.classList.replace('btn-secondary', 'btn-light');
+    } else {
+        list.classList.remove('d-none');
+        grid.classList.add('d-none');
+        btnL.classList.replace('btn-light', 'btn-secondary');
+        btnG.classList.replace('btn-secondary', 'btn-light');
+    }
+}
+
+function copyLink(url) {
+    if (navigator.clipboard) {
+        navigator.clipboard.writeText(url).then(() => {
+            alert("Survey link copied to clipboard!");
+        });
+    } else {
+        // Fallback for older browsers
+        const textArea = document.createElement("textarea");
+        textArea.value = url;
+        document.body.appendChild(textArea);
+        textArea.select();
+        document.execCommand("Copy");
+        textArea.remove();
+        alert("Survey link copied to clipboard!");
+    }
+}
+</script>
+{% endblock %}

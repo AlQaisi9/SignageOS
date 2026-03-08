@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ survey.title }}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body { background: #f0f2f5; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        /* MOBILE FIX: Smaller margins on mobile */
+        .survey-card { max-width: 640px; margin: 15px auto; border-radius: 12px; border-top: 8px solid #0d6efd; }
+        @media (min-width: 768px) {
+            .survey-card { margin: 30px auto; }
+        }
+        
+        /* Star Rating Logic */
+        .btn-check:checked + label ~ label i, .btn-check:checked + label i { font-weight: 900 !important; color: #ffc107; } 
+        /* Only apply hover effect on non-touch devices to prevent "sticking" on mobile */
+        @media (hover: hover) {
+            .btn-check:hover + label ~ label i, .btn-check:hover + label i { font-weight: 900 !important; opacity: 0.7; color: #ffc107; }
+        }
+        label i { font-weight: 400; color: #adb5bd; transition: color 0.2s; } /* Empty star style */
+    </style>
+</head>
+<body>
+    <div class="container pb-5 px-3">
+        
+        <div class="card survey-card border-0 shadow-sm mb-3">
+            <div class="card-body p-3 p-md-4">
+                <h2 class="fw-bold mb-2">{{ survey.title }}</h2>
+                {% if survey.description %}
+                    <p class="text-muted mb-0">{{ survey.description }}</p>
+                {% endif %}
+            </div>
+        </div>
+
+        <form method="POST">
+            {% for q in survey.questions %}
+            <div class="card survey-card border-0 shadow-sm mb-3" style="border-top: 0;">
+                <div class="card-body p-3 p-md-4">
+                    <label class="form-label fw-bold mb-3 d-block">
+                        {{ q.text }} 
+                        {% if q.required %}<span class="text-danger">*</span>{% endif %}
+                    </label>
+
+                    {% if q.type == 'text' or q.type == 'email' %}
+                        <input type="{{ q.type }}" name="{{ q.id }}" class="form-control form-control-lg border-0 border-bottom rounded-0 bg-light" placeholder="Your answer" {{ 'required' if q.required else '' }}>
+                    
+                    {% elif q.type == 'textarea' %}
+                        <textarea name="{{ q.id }}" class="form-control border-0 border-bottom rounded-0 bg-light" rows="3" placeholder="Your answer"></textarea>
+
+                    {% elif q.type == 'choice' %}
+                        {% for opt in q.options %}
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="radio" name="{{ q.id }}" id="{{ q.id }}_{{ loop.index }}" value="{{ opt }}" required style="transform: scale(1.2); margin-right: 8px;">
+                            <label class="form-check-label py-1" for="{{ q.id }}_{{ loop.index }}">{{ opt }}</label>
+                        </div>
+                        {% endfor %}
+
+                    {% elif q.type == 'checkbox' %}
+                        {% for opt in q.options %}
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" name="{{ q.id }}" id="{{ q.id }}_{{ loop.index }}" value="{{ opt }}" style="transform: scale(1.2); margin-right: 8px;">
+                            <label class="form-check-label py-1" for="{{ q.id }}_{{ loop.index }}">{{ opt }}</label>
+                        </div>
+                        {% endfor %}
+
+                    {% elif q.type == 'rating' %}
+                        <div class="d-flex flex-row-reverse justify-content-center justify-content-md-end gap-2 py-2">
+                            {% for i in range(5, 0, -1) %}
+                                <input type="radio" class="btn-check" name="{{ q.id }}" id="{{ q.id }}_star{{ i }}" value="{{ i }}" required>
+                                <label class="btn btn-link text-decoration-none border-0 fs-2 p-1" for="{{ q.id }}_star{{ i }}" title="{{ i }} Stars">
+                                    <i class="fas fa-star"></i>
+                                </label>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
+            {% endfor %}
+
+            <div class="text-center mt-4 survey-card" style="border: none;">
+                <button class="btn btn-primary btn-lg fw-bold shadow-sm w-100 w-md-auto px-md-5">Submit Survey</button>
+            </div>
+        </form>
+    </div>
+</body>
+</html>

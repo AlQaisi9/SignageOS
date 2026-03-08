@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SignageOS - Enterprise Player</title>
+    <style>
+        /* Base Reset */
+        html, body {
+            margin: 0; padding: 0;
+            width: 100%; height: 100%;
+            background: #000; overflow: hidden;
+            font-family: 'Segoe UI', sans-serif;
+        }
+        
+        /* The Stage */
+        #stage { width: 100%; height: 100%; position: relative; z-index: 1; }
+        
+        /* Slide Basics */
+        .slide { 
+            width: 100%; height: 100%; 
+            position: absolute; top: 0; left: 0; 
+            opacity: 0; transition: opacity 1s ease-in-out;
+        }
+        .slide.active { opacity: 1; z-index: 10; }
+        
+        /* Standard Media Fit */
+        img, video, iframe { 
+            width: 100%; height: 100%; 
+            object-fit: contain; border: none; display: block; background: black;
+        }
+
+        /* --- YOUTUBE CLEAN LAYOUT (From Reference) --- */
+        .yt-wrapper {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            width: 100%;
+            height: 100%;
+            background-color: black;
+            overflow: hidden;
+            position: absolute; /* Changed to absolute to match slide behavior */
+            top: 0; left: 0;
+        }
+
+        .yt-frame-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* This targets the actual iframe injected by JS */
+        .yt-frame-container iframe {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 100%;
+            height: 100%;
+            transform: translate(-50%, -50%);
+            object-fit: contain;
+            border: none;
+            pointer-events: none; /* CRITICAL: Disables title, pause, and suggested clicks */
+        }
+
+        /* UI Overlays */
+        #loader {
+            position: absolute; top: 50%; left: 50%; 
+            transform: translate(-50%, -50%);
+            color: #666; font-size: 24px; z-index: 0;
+            text-transform: uppercase; letter-spacing: 2px;
+        }
+
+        #emergency-overlay {
+            display: none; position: fixed; top: 0; left: 0; 
+            width: 100%; height: 100%; background: #D32F2F; color: white; 
+            z-index: 20000; flex-direction: column; 
+            align-items: center; justify-content: center;
+            text-align: center; font-size: 5vw; font-weight: bold;
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0% { background-color: #D32F2F; }
+            50% { background-color: #b71c1c; }
+            100% { background-color: #D32F2F; }
+        }
+
+        #ticker-bar {
+            position: fixed; bottom: 0; left: 0; width: 100%; height: 60px;
+            background: rgba(211, 47, 47, 0.95); color: white; 
+            z-index: 9999; display: none; align-items: center; 
+            overflow: hidden; white-space: nowrap;
+            box-shadow: 0 -4px 15px rgba(0,0,0,0.5); border-top: 2px solid #ff5252;
+        }
+        
+        .ticker-content {
+            display: inline-block; padding-left: 100%;
+            animation: ticker 25s linear infinite;
+            font-size: 28px; font-weight: 600; 
+            line-height: 60px; text-transform: uppercase;
+        }
+        
+        @keyframes ticker {
+            0% { transform: translate3d(0, 0, 0); }
+            100% { transform: translate3d(-100%, 0, 0); }
+        }
+
+        /* Identity Overlay (Screen Name) */
+        #identity-overlay {
+            position: fixed; top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            color: white; z-index: 30000; /* Above emergency */
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            opacity: 0; pointer-events: none;
+            transition: opacity 0.3s ease;
+        }
+    </style>
+</head>
+<body>
+    <div id="loader">Waiting for content...</div>
+    
+    <div id="emergency-overlay">
+        <i class="fas fa-exclamation-triangle mb-4" style="font-size: 10vw;"></i>
+        <div id="emergency-msg">EMERGENCY ALERT</div>
+    </div>
+    <div id="identity-overlay"></div>
+
+    <div id="stage"></div>
+    
+    <div id="ticker-bar"><div class="ticker-content" id="ticker-text"></div></div>
+
+    <script>
+        const SCREEN_ID = {{ screen_id }};
+        
+        // Dynamic API Endpoint
+        // If 'api_url' is passed (Preview Mode), use it. 
+        // Otherwise, construct the standard Screen Sync URL.
+        const API_ENDPOINT = "{{ api_url if api_url else url_for('main.api_sync', screen_identifier=screen_id) }}";
+
+    </script>
+
+    
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.js"></script>
+    <script src="{{ url_for('static', filename='js/player.js') }}"></script>
+</body>
+</html>

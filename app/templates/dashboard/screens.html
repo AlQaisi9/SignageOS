@@ -1,0 +1,341 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container-fluid"> <div class="d-flex flex-column flex-md-row justify-content-between align-items-center mb-4 gap-3">
+        
+        <div class="text-center text-md-start w-100 w-md-auto">
+            <h2 class="fw-bold m-0"><i class="fas fa-desktop text-primary me-2"></i>Screens</h2>
+            <p class="text-muted m-0 small">Manage your device fleet and content assignments.</p>
+        </div>
+
+        <div class="d-flex flex-column flex-md-row gap-2 w-100 w-md-auto justify-content-end">
+            <button class="btn btn-outline-warning mobile-w-100 text-nowrap" onclick="identifyAllScreens()">
+                <i class="fas fa-fingerprint"></i> Identify All
+            </button>
+            <button class="btn btn-outline-primary mobile-w-100 text-nowrap" onclick="location.reload()">
+                <i class="fas fa-sync-alt"></i> Refresh Status
+            </button>
+            <button class="btn btn-primary shadow-sm mobile-w-100 text-nowrap" data-bs-toggle="modal" data-bs-target="#addScreenModal">
+                <i class="fas fa-plus-circle me-2"></i> Register Screen
+            </button>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm border-start border-4 border-success h-100">
+                <div class="card-body py-3">
+                    <div class="d-flex flex-column flex-xl-row align-items-center text-center text-xl-start">
+                        <div class="flex-shrink-0 me-xl-3 mb-2 mb-xl-0">
+                            <div class="bg-success bg-opacity-10 rounded-circle p-3 text-success">
+                                <i class="fas fa-wifi fa-lg"></i>
+                            </div>
+                        </div>
+                        <div>
+                            <div class="fs-4 fw-bold text-dark">
+                                {{ screens|selectattr('is_online', 'equalto', True)|list|length }}
+                            </div>
+                            <div class="text-muted small fw-bold" style="font-size: 0.65rem;">ONLINE</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm border-start border-4 border-secondary h-100">
+                <div class="card-body py-3">
+                    <div class="d-flex flex-column flex-xl-row align-items-center text-center text-xl-start">
+                        <div class="flex-shrink-0 me-xl-3 mb-2 mb-xl-0">
+                            <div class="bg-secondary bg-opacity-10 rounded-circle p-3 text-secondary">
+                                <i class="fas fa-power-off fa-lg"></i>
+                            </div>
+                        </div>
+                        <div>
+                            <div class="fs-4 fw-bold text-dark">
+                                {{ screens|selectattr('is_online', 'equalto', False)|list|length }}
+                            </div>
+                            <div class="text-muted small fw-bold" style="font-size: 0.65rem;">OFFLINE</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body p-2 d-flex flex-column flex-md-row justify-content-between align-items-center gap-2">
+            
+            <form method="GET" action="{{ url_for('main.screens_view') }}" class="input-group input-group-sm search-container">
+                <span class="input-group-text bg-white border-end-0"><i class="fas fa-search text-muted"></i></span>
+                <input type="text" name="q" class="form-control border-start-0" placeholder="Search screens..." value="{{ search_query or '' }}">
+            </form>
+            
+            <div class="btn-group btn-group-sm mobile-w-100 d-flex" role="group">
+                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+            </div>
+        </div>
+    </div>
+
+    <div id="gridView" class="row g-3 g-md-4">
+        {% for s in screens %}
+        <div class="col-12 col-sm-6 col-lg-4 col-xl-3 screen-item" data-name="{{ s.name|lower }}">
+            <div class="card h-100 border-0 shadow-sm hover-lift">
+                <div class="card-header bg-white border-0 d-flex justify-content-between align-items-start pt-3">
+                    <div class="d-flex flex-column" style="min-width: 0;">
+                        <div>
+                            {% if s.is_online %}
+                                <span class="badge bg-success bg-opacity-10 text-success border border-success px-2 py-1">
+                                    <i class="fas fa-circle fa-xs me-1"></i> Online
+                                </span>
+                            {% else %}
+                                <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary px-2 py-1">
+                                    <i class="fas fa-circle fa-xs me-1"></i> Offline
+                                </span>
+                            {% endif %}
+                        </div>
+                        <small class="text-muted mt-1 text-truncate" style="font-size: 0.7rem;">
+                            <i class="fas fa-user-tag me-1"></i> {{ s.creator.username if s.creator else 'System' }}
+                        </small>
+                        {% set mod = screen_moderation.get(s.id) if screen_moderation else None %}
+                        {% if mod and mod.status == 'pending' %}
+                            <span class="badge bg-warning bg-opacity-10 text-warning border border-warning px-2 py-1 mt-1">
+                                <i class="fas fa-clock me-1"></i> Pending Approval
+                            </span>
+                        {% else %}
+
+                        {% endif %}
+                    </div>
+                    
+                    <div class="dropdown">
+                        <button class="btn btn-link text-muted p-2" data-bs-toggle="dropdown"><i class="fas fa-ellipsis-v"></i></button>
+                        <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0">
+                            <li>
+                                <a class="dropdown-item py-2" href="#" 
+                                   data-id="{{ s.id }}" 
+                                   data-action="{{ url_for('main.update_screen_details', id=s.id) }}"
+                                   data-name="{{ s.name }}"
+                                   data-group="{{ s.group_id }}"
+                                   data-global-volume="{{ s.volume if s.volume is defined else 100 }}"
+                                   data-volume-override="{{ s.volume_override }}"
+                                   data-resolution="{{ s.resolution or '1920x1080' }}"
+                                   data-layout='{{ s.layout_config|tojson|safe }}'
+                                   data-zones='{{ s.zone_map|tojson|safe }}'
+                                   onclick="openManageModal(this)">
+                                    <i class="fas fa-cog me-2 text-primary"></i>Layout Editor
+                                </a>
+                            </li>
+                            <li><a class="dropdown-item py-2" href="{{ url_for('main.player', screen_identifier=s.slug) }}" target="_blank"><i class="fas fa-external-link-alt me-2 text-info"></i>Open Player</a></li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li>
+                                <form action="{{ url_for('main.delete_screen', id=s.id) }}" method="POST" onsubmit="return confirm('Remove this screen?');">
+                                    <button class="dropdown-item text-danger py-2"><i class="fas fa-trash-alt me-2"></i>Remove</button>
+                                </form>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="card-body text-center py-4 cursor-pointer" 
+                     data-id="{{ s.id }}" 
+                     data-action="{{ url_for('main.update_screen_details', id=s.id) }}"
+                     data-name="{{ s.name }}" 
+                     data-group="{{ s.group_id }}"
+                     data-global-volume="{{ s.volume if s.volume is defined else 100 }}"
+                     data-volume-override="{{ s.volume_override }}"
+                     data-resolution="{{ s.resolution or '1920x1080' }}"
+                     data-layout='{{ s.layout_config|tojson|safe }}'
+                     data-zones='{{ s.zone_map|tojson|safe }}'
+                     onclick="openManageModal(this)">
+                    
+                    <div class="position-relative d-inline-block">
+                        <i class="fas fa-desktop fa-4x {{ 'text-success' if s.is_online else 'text-muted opacity-25' }}"></i>
+                        {% if s.is_online %}
+                            <div class="position-absolute top-0 start-100 translate-middle p-1 bg-success border border-light rounded-circle"></div>
+                        {% endif %}
+                    </div>
+                    <h5 class="fw-bold mt-3 mb-1 text-truncate">{{ s.name }}</h5>
+                    
+                    {% if s.layout_config and s.layout_config|length > 1 %}
+                        <span class="badge bg-light text-dark border mb-1"><i class="fas fa-columns me-1"></i> Multi-Zone</span>
+                    {% elif not s.layout_config and s.group and s.group.layout_config %}
+                        <span class="badge bg-info bg-opacity-10 text-info border border-info mb-1"><i class="fas fa-link me-1"></i> Group Layout</span>
+                    {% endif %}
+                    
+                    <p class="text-muted small mb-0">ID: {{ s.id }}</p>
+                </div>
+
+                <div class="card-footer bg-light border-0">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <small class="text-muted"><i class="fas fa-layer-group me-1"></i> Group:</small>
+                        <span class="badge bg-white text-dark border text-truncate" style="max-width: 100px;">{{ s.group.name if s.group else 'None' }}</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center">
+                        <small class="text-muted"><i class="fas fa-film me-1"></i> Content:</small>
+                        <span class="badge bg-white text-dark border text-truncate" style="max-width: 120px;">
+                            {% if s.playlist %}
+                                {{ s.playlist.name }}
+                            {% elif s.group and s.group.assigned_playlist %}
+                                <span class="text-muted fst-italic">{{ s.group.assigned_playlist.name }} (Group)</span>
+                            {% else %}
+                                <span class="text-danger">No Content</span>
+                            {% endif %}
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% else %}
+        <div class="col-12 text-center py-5">
+            <i class="fas fa-desktop fa-3x text-muted opacity-25 mb-3"></i>
+            <h5>No Screens Registered</h5>
+            <p class="text-muted">Register a device to start managing content.</p>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div id="listView" class="card border-0 shadow-sm d-none screen-container">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Status</th>
+                        <th>Screen Name</th>
+                        <th class="d-none d-md-table-cell">Zones</th>
+                        <th class="d-none d-md-table-cell">Group</th>
+                        <th class="d-none d-sm-table-cell">Main Playlist</th>
+                        <th class="d-none d-lg-table-cell">Last Seen</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for s in screens %}
+                    <tr class="screen-item" data-name="{{ s.name|lower }}">
+                        <td>
+                            {% if s.is_online %}<i class="fas fa-circle text-success me-1" style="font-size: 8px;"></i> Online
+                            {% else %}<i class="fas fa-circle text-secondary me-1" style="font-size: 8px;"></i> Offline{% endif %}
+                        </td>
+                        <td class="fw-bold">
+                            {{ s.name }}
+                            {% set mod = screen_moderation.get(s.id) if screen_moderation else None %}
+                            {% if mod and mod.status == 'pending' %}
+                                <span class="badge bg-warning bg-opacity-10 text-warning border border-warning ms-1">Pending</span>
+                            {% endif %}
+                        </td>
+                        <td class="d-none d-md-table-cell"><span class="badge bg-light text-dark border">{{ s.layout_config|length if s.layout_config else 1 }} Zones</span></td>
+                        <td class="d-none d-md-table-cell">{{ s.group.name if s.group else '-' }}</td>
+                        <td class="d-none d-sm-table-cell">{{ s.playlist.name if s.playlist else 'Inherited' }}</td>
+                        <td class="small text-muted d-none d-lg-table-cell">{{ s.last_seen.strftime('%Y-%m-%d %H:%M') if s.last_seen else 'Never' }}</td>
+                        <td class="text-end">
+                            <button class="btn btn-sm btn-outline-secondary me-1" 
+                                    data-id="{{ s.id }}" 
+                                    data-name="{{ s.name }}" 
+                                    data-group="{{ s.group_id }}" 
+                                    data-resolution="{{ s.resolution or '1920x1080' }}" 
+                                    data-layout='{{ s.layout_config|tojson|safe }}' 
+                                    data-zones='{{ s.zone_map|tojson|safe }}'
+                                    data-global-volume="{{ s.volume if s.volume is defined else 100 }}"
+                                    data-volume-override="{{ s.volume_override }}"
+                                    onclick="openManageModal(this)">
+                                <i class="fas fa-cog"></i>
+                            </button>
+                        </td>
+                    {% else %}
+                    <tr>
+                        <td colspan="7" class="text-center py-5 text-muted">
+                            <i class="fas fa-desktop fa-2x mb-3 opacity-25"></i>
+                            <p class="m-0">No screens registered yet.</p>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% if screens_pagination is defined and screens_pagination.pages > 1 %}
+    <div class="d-flex justify-content-center mt-4">
+        <nav aria-label="Screens pages">
+            <ul class="pagination pagination-sm mb-0">
+                <li class="page-item {{ 'disabled' if not screens_pagination.has_prev else '' }}">
+                    {% if screens_pagination.has_prev %}
+                    <a class="page-link" href="{{ url_for('main.screens_view', page=screens_pagination.prev_num, q=search_query) }}">Previous</a>
+                    {% else %}
+                    <span class="page-link">Previous</span>
+                    {% endif %}
+                </li>
+                {% for p in screens_pagination.iter_pages(left_edge=1, right_edge=1, left_current=1, right_current=2) %}
+                    {% if p %}
+                    <li class="page-item {{ 'active' if p == screens_pagination.page else '' }}">
+                        <a class="page-link" href="{{ url_for('main.screens_view', page=p, q=search_query) }}">{{ p }}</a>
+                    </li>
+                    {% else %}
+                    <li class="page-item disabled"><span class="page-link">…</span></li>
+                    {% endif %}
+                {% endfor %}
+                <li class="page-item {{ 'disabled' if not screens_pagination.has_next else '' }}">
+                    {% if screens_pagination.has_next %}
+                    <a class="page-link" href="{{ url_for('main.screens_view', page=screens_pagination.next_num, q=search_query) }}">Next</a>
+                    {% else %}
+                    <span class="page-link">Next</span>
+                    {% endif %}
+                </li>
+            </ul>
+        </nav>
+    </div>
+    {% endif %}
+
+</div>
+
+<div class="modal fade" id="addScreenModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <form action="{{ url_for('main.add_screen') }}" method="POST" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Register New Screen</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label fw-bold small">Screen Name</label>
+                    <input type="text" name="name" class="form-control" placeholder="e.g. Reception Display" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-bold small">Assign Group (Optional)</label>
+                    <select name="group_id" class="form-select">
+                        <option value="">(No Group)</option>
+                        {% for g in groups %}
+                        <option value="{{ g.id }}">{{ g.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-primary w-100">Create Screen</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% with mode='screen' %}
+    {% include 'modals/layout_designer.html' %}
+{% endwith %}
+
+<script src="{{ url_for('static', filename='js/layout-designer.js') }}"></script>
+
+<script>
+    function switchView(view) {
+        const grid = document.getElementById('gridView');
+        const list = document.getElementById('listView');
+        const btnG = document.getElementById('btnGrid');
+        const btnL = document.getElementById('btnList');
+        if (view === 'grid') {
+            grid.classList.remove('d-none'); list.classList.add('d-none');
+            btnG.classList.replace('btn-light', 'btn-secondary'); btnL.classList.replace('btn-secondary', 'btn-light');
+        } else {
+            list.classList.remove('d-none'); grid.classList.add('d-none');
+            btnL.classList.replace('btn-light', 'btn-secondary'); btnG.classList.replace('btn-secondary', 'btn-light');
+        }
+    }
+    
+</script>
+{% endblock %}

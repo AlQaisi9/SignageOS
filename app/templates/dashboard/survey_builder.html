@@ -1,0 +1,254 @@
+{% extends "base.html" %}
+
+{% block content %}
+<script>
+    window.surveyId = {{ survey.id if survey else 'null' }};
+    window.existingQuestions = {{ survey.questions | tojson | safe if survey else '[]' }};
+</script>
+
+<div class="container-fluid pb-5">
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-center mb-4 gap-3">
+        <div class="text-center text-md-start w-100 w-md-auto">
+            <h2 class="fw-bold m-0">
+                <i class="fas fa-drafting-compass text-primary me-2"></i>
+                {{ 'Edit Survey' if survey else 'Survey Builder' }}
+            </h2>
+            <nav aria-label="breadcrumb">
+                <ol class="breadcrumb mb-0 small justify-content-center justify-content-md-start">
+                    <li class="breadcrumb-item"><a href="{{ url_for('main.surveys_view') }}">Surveys</a></li>
+                    <li class="breadcrumb-item active">{{ 'Edit' if survey else 'New Survey' }}</li>
+                </ol>
+            </nav>
+        </div>
+        
+        <div class="d-flex gap-2 w-100 w-md-auto justify-content-end">
+            <button class="btn btn-outline-secondary flex-fill flex-md-grow-0" onclick="history.back()">Cancel</button>
+            <button class="btn btn-success fw-bold flex-fill flex-md-grow-0" onclick="saveSurvey()">
+                <i class="fas fa-save me-2"></i> {{ 'Save Changes' if survey else 'Publish Survey' }}
+            </button>
+        </div>
+    </div>
+
+    <div class="row justify-content-center">
+        <div class="col-12 col-lg-8">
+            <div class="card border-0 shadow-sm mb-4 border-top border-4 border-primary">
+                <div class="card-body p-3 p-md-4">
+                    <input type="text" id="surveyTitle" class="form-control form-control-lg fw-bold border-0 border-bottom rounded-0 mb-3 fs-3" 
+                           placeholder="Untitled Survey" value="{{ survey.title if survey else '' }}" required>
+                    <textarea id="surveyDesc" class="form-control border-0 border-bottom rounded-0 text-muted" rows="2" 
+                              placeholder="Form Description (Optional)">{{ survey.description if survey else '' }}</textarea>
+                    
+                    <div class="form-check form-switch mt-3">
+                        <input class="form-check-input" type="checkbox" id="collectInfo" 
+                               {% if survey and survey.questions[0].id == 'sys_name' %}checked{% endif %}>
+                        <label class="form-check-label fw-bold small text-muted" for="collectInfo">
+                            Collect Respondent Name & Email
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div id="questionsContainer"></div>
+
+            <div class="card border-0 border-dashed shadow-sm bg-light text-center py-4" style="border-style: dashed !important; border-width: 2px !important;">
+                <div class="card-body p-3">
+                    <p class="text-muted small fw-bold mb-3">ADD NEW QUESTION</p>
+                    <div class="d-flex flex-wrap gap-2 justify-content-center">
+                        <button class="btn btn-white border shadow-sm flex-grow-1 flex-md-grow-0 py-2" onclick="addQuestion('text')">
+                            <i class="fas fa-align-left text-primary me-2"></i> Short Answer
+                        </button>
+                        <button class="btn btn-white border shadow-sm flex-grow-1 flex-md-grow-0 py-2" onclick="addQuestion('textarea')">
+                            <i class="fas fa-align-justify text-primary me-2"></i> Paragraph
+                        </button>
+                        <button class="btn btn-white border shadow-sm flex-grow-1 flex-md-grow-0 py-2" onclick="addQuestion('choice')">
+                            <i class="far fa-dot-circle text-primary me-2"></i> Multiple Choice
+                        </button>
+                        <button class="btn btn-white border shadow-sm flex-grow-1 flex-md-grow-0 py-2" onclick="addQuestion('checkbox')">
+                            <i class="far fa-check-square text-primary me-2"></i> Checkboxes
+                        </button>
+                        <button class="btn btn-white border shadow-sm flex-grow-1 flex-md-grow-0 py-2" onclick="addQuestion('rating')">
+                            <i class="fas fa-star text-primary me-2"></i> Star Rating
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<template id="q-text-template">
+    <div class="card border-0 shadow-sm mb-3 question-card" data-type="text">
+        <div class="card-body p-3 p-md-4">
+            <div class="d-flex justify-content-between mb-3">
+                <span class="badge bg-light text-dark border">Short Answer</span>
+                <button class="btn btn-link text-danger p-0" onclick="removeCard(this)"><i class="fas fa-trash"></i></button>
+            </div>
+            <input type="text" class="form-control mb-3 q-title" placeholder="Question Text" required>
+            <input type="text" class="form-control bg-light" disabled placeholder="Short answer text...">
+        </div>
+    </div>
+</template>
+
+<template id="q-textarea-template">
+    <div class="card border-0 shadow-sm mb-3 question-card" data-type="textarea">
+        <div class="card-body p-3 p-md-4">
+            <div class="d-flex justify-content-between mb-3">
+                <span class="badge bg-light text-dark border">Paragraph</span>
+                <button class="btn btn-link text-danger p-0" onclick="removeCard(this)"><i class="fas fa-trash"></i></button>
+            </div>
+            <input type="text" class="form-control mb-3 q-title" placeholder="Question Text" required>
+            <textarea class="form-control bg-light" rows="3" disabled placeholder="Long answer text..."></textarea>
+        </div>
+    </div>
+</template>
+
+<template id="q-choice-template">
+    <div class="card border-0 shadow-sm mb-3 question-card" data-type="choice">
+        <div class="card-body p-3 p-md-4">
+            <div class="d-flex justify-content-between mb-3">
+                <span class="badge bg-light text-dark border">Multiple Choice</span>
+                <button class="btn btn-link text-danger p-0" onclick="removeCard(this)"><i class="fas fa-trash"></i></button>
+            </div>
+            <input type="text" class="form-control mb-3 q-title" placeholder="Question Text" required>
+            <div class="options-container"></div>
+            <button class="btn btn-sm btn-link text-decoration-none p-0 mt-2" onclick="addOption(this, 'radio')">
+                <i class="fas fa-plus-circle"></i> Add Option
+            </button>
+        </div>
+    </div>
+</template>
+
+<template id="q-checkbox-template">
+    <div class="card border-0 shadow-sm mb-3 question-card" data-type="checkbox">
+        <div class="card-body p-3 p-md-4">
+            <div class="d-flex justify-content-between mb-3">
+                <span class="badge bg-light text-dark border">Checkboxes</span>
+                <button class="btn btn-link text-danger p-0" onclick="removeCard(this)"><i class="fas fa-trash"></i></button>
+            </div>
+            <input type="text" class="form-control mb-3 q-title" placeholder="Question Text" required>
+            <div class="options-container"></div>
+            <button class="btn btn-sm btn-link text-decoration-none p-0 mt-2" onclick="addOption(this, 'checkbox')">
+                <i class="fas fa-plus-circle"></i> Add Option
+            </button>
+        </div>
+    </div>
+</template>
+
+<template id="q-rating-template">
+    <div class="card border-0 shadow-sm mb-3 question-card" data-type="rating">
+        <div class="card-body p-3 p-md-4">
+            <div class="d-flex justify-content-between mb-3">
+                <span class="badge bg-light text-dark border">Star Rating</span>
+                <button class="btn btn-link text-danger p-0" onclick="removeCard(this)"><i class="fas fa-trash"></i></button>
+            </div>
+            <input type="text" class="form-control mb-3 q-title" placeholder="Question Text" required>
+            <div class="text-warning fs-4">
+                <i class="far fa-star"></i> <i class="far fa-star"></i> <i class="far fa-star"></i> <i class="far fa-star"></i> <i class="far fa-star"></i>
+            </div>
+        </div>
+    </div>
+</template>
+
+<script>
+    const container = document.getElementById('questionsContainer');
+
+    // INITIAL LOAD LOGIC
+    document.addEventListener('DOMContentLoaded', () => {
+        if (window.existingQuestions && window.existingQuestions.length > 0) {
+            window.existingQuestions.forEach(q => {
+                // Skip system questions if they were prepended
+                if(q.id === 'sys_name' || q.id === 'sys_email') return;
+                
+                addQuestion(q.type, q.text, q.options);
+            });
+        }
+    });
+
+    function addQuestion(type, val = '', options = []) {
+        const tmpl = document.getElementById(`q-${type}-template`);
+        const clone = tmpl.content.cloneNode(true);
+        
+        // Populate Title if existing
+        if(val) clone.querySelector('.q-title').value = val;
+
+        // If it's a choice/checkbox
+        if(type === 'choice' || type === 'checkbox') {
+            const optContainer = clone.querySelector('.options-container');
+            if(options.length > 0) {
+                options.forEach(opt => addOptionUI(optContainer, type === 'choice' ? 'radio' : 'checkbox', opt));
+            } else {
+                addOptionUI(optContainer, type === 'choice' ? 'radio' : 'checkbox');
+            }
+        }
+        
+        container.appendChild(clone);
+    }
+
+    function removeCard(btn) { btn.closest('.card').remove(); }
+
+    function addOption(btn, type) {
+        const optContainer = btn.previousElementSibling;
+        addOptionUI(optContainer, type);
+    }
+
+    function addOptionUI(container, type, val = '') {
+        const div = document.createElement('div');
+        div.className = "d-flex align-items-center mb-2 option-row";
+        const icon = type === 'radio' ? '<i class="far fa-circle text-muted me-2"></i>' : '<i class="far fa-check-square text-muted me-2"></i>';
+        
+        div.innerHTML = `
+            ${icon}
+            <input type="text" class="form-control form-control-sm border-0 border-bottom rounded-0 q-option" placeholder="Option" value="${val}" required>
+            <button class="btn btn-link text-muted ms-2" onclick="this.parentElement.remove()"><i class="fas fa-times"></i></button>
+        `;
+        container.appendChild(div);
+    }
+
+    async function saveSurvey() {
+        const title = document.getElementById('surveyTitle').value;
+        if(!title) { alert("Please enter a survey title"); return; }
+
+        const questions = [];
+        const cards = document.querySelectorAll('.question-card');
+        
+        cards.forEach((card, index) => {
+            const type = card.dataset.type;
+            const text = card.querySelector('.q-title').value;
+            const id = `q_${Date.now()}_${index}`;
+            const qObj = { id, type, text };
+            
+            if(type === 'choice' || type === 'checkbox') {
+                const opts = [];
+                card.querySelectorAll('.q-option').forEach(opt => {
+                    if(opt.value) opts.push(opt.value);
+                });
+                qObj.options = opts;
+            }
+            questions.push(qObj);
+        });
+
+        const payload = {
+            title: title,
+            description: document.getElementById('surveyDesc').value,
+            collect_email: document.getElementById('collectInfo').checked,
+            questions: questions
+        };
+
+        const targetUrl = window.surveyId ? `/surveys/update/${window.surveyId}` : "{{ url_for('main.create_survey') }}";
+
+        try {
+            const res = await fetch(targetUrl, {
+                method: "POST",
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if(data.status === 'success') {
+                window.location.href = data.redirect;
+            } else {
+                alert("Error saving: " + data.error);
+            }
+        } catch(e) { alert("Network error occurred."); }
+    }
+</script>
+{% endblock %}

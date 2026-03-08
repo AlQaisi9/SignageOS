@@ -1,0 +1,570 @@
+{% extends "base.html" %}
+
+{% block content %}
+<style>
+    .creator-tag {
+        font-size: 0.72rem;
+        color: #6c757d;
+    }
+    .decision-btn {
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .media-review-pane {
+        max-height: 58vh;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding-right: 4px;
+    }
+    .category-scroll {
+        max-height: 340px;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+    .category-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: start;
+        gap: 10px;
+    }
+    .category-meta {
+        min-width: 0;
+    }
+</style>
+
+<div class="container-fluid">
+    
+    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center mb-4 gap-3">
+        <div class="text-center text-sm-start">
+            <h2 class="fw-bold m-0"><i class="fas fa-gavel text-primary me-2"></i>Moderation Queue</h2>
+            <p class="text-muted m-0 small">Review and approve content before it goes live.</p>
+        </div>
+        <div>
+            {% set total_pending = media|length + pending_playlists|length + pending_surveys|length + pending_templates|length + pending_screens|length + pending_groups|length %}
+            <span class="badge bg-warning text-dark border shadow-sm fs-6">
+                {{ total_pending }} Pending
+            </span>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body p-2 d-flex flex-column flex-md-row justify-content-between align-items-center gap-3">
+            
+            <div class="d-flex gap-2 align-items-center w-100 mobile-center">
+                <div class="dropdown">
+                    <button class="btn btn-sm btn-light border dropdown-toggle" type="button" data-bs-toggle="dropdown">
+                        <i class="fas fa-sort-amount-down me-1"></i> Sort By
+                    </button>
+                    <ul class="dropdown-menu shadow border-0">
+                        <li><a class="dropdown-item {{ 'active' if current_sort == 'date' }}" href="{{ url_for('main.moderation', sort_by='date') }}">Newest First</a></li>
+                        <li><a class="dropdown-item {{ 'active' if current_sort == 'user' }}" href="{{ url_for('main.moderation', sort_by='user') }}">User Name</a></li>
+                        <li><a class="dropdown-item {{ 'active' if current_sort == 'dept' }}" href="{{ url_for('main.moderation', sort_by='dept') }}">Department</a></li>
+                    </ul>
+                </div>
+
+                <div class="vr mx-1 d-none d-md-block"></div>
+
+                <div id="bulkActions" class="d-none align-items-center justify-content-center justify-content-md-start">
+                    <span class="text-muted small me-2 text-nowrap"><span id="selectedCount" class="fw-bold text-dark">0</span> selected</span>
+                    <div class="btn-group shadow-sm">
+                        <button type="button" class="btn btn-success btn-sm text-white fw-bold" onclick="submitBulk('approve')">
+                            <i class="fas fa-check me-1"></i> Approve
+                        </button>
+                        <button type="button" class="btn btn-outline-danger btn-sm bg-white" onclick="submitBulk('reject')">
+                            <i class="fas fa-times me-1"></i> Reject
+                        </button>
+                    </div>
+                </div>
+                
+                <div id="emptyStateHint" class="text-muted small fst-italic ms-2" style="{{ 'display:none;' if media else '' }}">
+                    No media selected.
+                </div>
+            </div>
+
+            <div class="btn-group btn-group-sm shadow-sm mobile-w-100 d-flex flex-shrink-0">
+                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+            </div>
+        </div>
+    </div>
+
+    <div id="gridView" class="row g-3 g-md-4 view-container media-review-pane">
+        {% for item in media %}
+        <div class="col-6 col-md-4 col-lg-3 col-xl-2">
+            <div class="card h-100 border-0 shadow-sm position-relative selection-card" id="card-{{ item.id }}" onclick="toggleSelect({{ item.id }})">
+                
+                <div class="position-absolute top-0 start-0 p-2 z-3">
+                    <input type="checkbox" class="form-check-input visual-checkbox shadow-sm grid-checkbox" id="chk-grid-{{ item.id }}" disabled>
+                </div>
+
+                <div class="ratio ratio-16x9 bg-light border-bottom rounded-top overflow-hidden preview-trigger"
+                     onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'youtube']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
+                    
+                    {% if item.file_type == 'image' %}
+                        <img src="{{ r2_domain }}/{{ item.filename }}" class="media-cover">
+                    {% elif item.file_type == 'video' %}
+                        <video src="{{ r2_domain }}/{{ item.filename }}#t=0.5" class="w-100 h-100 media-cover" preload="metadata"></video>
+                        <div class="media-badge-wrapper"><div class="media-badge-box badge-video shadow-sm"><i class="fas fa-video"></i></div></div>
+                    {% elif item.file_type == 'youtube' %}
+                         <img src="https://img.youtube.com/vi/{{ item.filename }}/mqdefault.jpg" class="media-cover">
+                         <div class="media-badge-wrapper"><div class="media-badge-box badge-youtube shadow-sm"><i class="fab fa-youtube"></i></div></div>
+                    {% else %}
+                        <div class="d-flex align-items-center justify-content-center h-100 bg-white text-info">
+                            <img src="https://www.google.com/s2/favicons?domain={{ item.filename }}&sz=128" class="favicon-lg" onerror="this.classList.add('d-none'); this.nextElementSibling.classList.remove('d-none');">
+                            <i class="fas fa-globe fa-3x d-none"></i>
+                        </div>
+                    {% endif %}
+                </div>
+
+                <div class="card-body p-2 d-flex flex-column">
+                    <h6 class="text-truncate small fw-bold mb-1" title="{{ item.name }}">{{ item.name }}</h6>
+                    
+                    <div class="d-flex flex-column mb-2">
+                        <small class="creator-tag fw-semibold">
+                            <i class="fas fa-user-tag me-1"></i>{{ item.uploader.username }}
+                        </small>
+                        <small class="text-muted" style="font-size: 0.65rem;">
+                            <i class="fas fa-building me-1"></i>{{ item.uploader.department.name if item.uploader.department else 'Global' }}
+                        </small>
+                    </div>
+                    
+                    <div class="mt-auto d-flex gap-2">
+                        <button class="btn btn-success btn-sm flex-grow-1 py-1" title="Approve"
+                                onclick="handleApproveClick(event, {{ item.id }}, '{{ item.name }}', {{ item.folder_id if item.folder_id else 'null' }})">
+                            <i class="fas fa-check"></i>
+                        </button>
+
+                        <form action="{{ url_for('main.reject_media', id=item.id) }}" method="POST" class="flex-grow-1">
+                            <button class="btn btn-outline-danger btn-sm w-100 py-1" title="Reject" onclick="event.stopPropagation()"><i class="fas fa-times"></i></button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div id="listView" class="view-container d-none {{ 'card border-0 shadow-sm' if media else '' }} media-review-pane">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th style="width: 40px;"></th>
+                        <th>Preview</th>
+                        <th>File Info</th>
+                        <th>Uploader</th>
+                        <th>Department</th>
+                        <th class="text-end">Decision</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in media %}
+                    <tr id="row-{{ item.id }}" onclick="toggleSelect({{ item.id }})" class="cursor-pointer">
+                        <td><input type="checkbox" class="form-check-input visual-checkbox" id="chk-list-{{ item.id }}" disabled></td>
+                        <td onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'youtube']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
+                            {% if item.file_type == 'image' %}
+                                <img src="{{ r2_domain }}/{{ item.filename }}" width="60" height="40" class="rounded object-fit-cover border">
+                            {% else %}
+                                <div class="bg-dark rounded d-flex align-items-center justify-content-center" style="width:60px; height:40px;"><i class="fas fa-play text-white fa-xs"></i></div>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <div class="fw-bold text-truncate" style="max-width: 200px;">{{ item.name }}</div>
+                            <small class="text-muted">{{ item.created_at.strftime('%Y-%m-%d %H:%M') }}</small>
+                        </td>
+                        <td>
+                            <small class="creator-tag fw-semibold"><i class="fas fa-user-tag me-1"></i>{{ item.uploader.username }}</small>
+                        </td>
+                        <td><span class="badge bg-light text-dark border">{{ item.uploader.department.name if item.uploader.department else 'Global' }}</span></td>
+                        <td class="text-end">
+                            <div class="d-inline-flex gap-2">
+                                <form action="{{ url_for('main.approve_media', id=item.id) }}" method="POST">
+                                    <button class="btn btn-sm btn-success text-white decision-btn" title="Approve" onclick="handleApproveClick(event, {{ item.id }}, '{{ item.name }}', {{ item.folder_id if item.folder_id else 'null' }})"><i class="fas fa-check"></i></button>
+                                </form>
+                                <form action="{{ url_for('main.reject_media', id=item.id) }}" method="POST">
+                                    <button class="btn btn-sm btn-outline-danger decision-btn" title="Reject" onclick="event.stopPropagation()"><i class="fas fa-times"></i></button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="row g-4 mt-1">
+        <div class="col-12 col-lg-4">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white">
+                    <h6 class="fw-bold m-0"><i class="fas fa-list text-primary me-2"></i>Pending Playlists ({{ pending_playlists|length }})</h6>
+                </div>
+                <div class="list-group list-group-flush category-scroll">
+                    {% for mod, pl in pending_playlists %}
+                    <div class="list-group-item category-item">
+                        <div class="category-meta">
+                            <div class="fw-bold text-truncate">{{ pl.name }}
+                                <a href="{{ url_for('main.manage_playlist', id=pl.id) }}" target="_blank" class="small text-decoration-none ms-1">
+                                    <i class="fas fa-up-right-from-square me-1"></i>
+                                </a>
+                            </div>
+                            <small class="creator-tag d-block"><i class="fas fa-user-tag me-1"></i>{{ mod.creator.username if mod.creator else 'Unknown' }}</small>
+                        </div>
+                        <div class="d-inline-flex gap-1">
+                            <form action="{{ url_for('main.approve_entity', entity_type='playlist', entity_id=pl.id) }}" method="POST">
+                                <button class="btn btn-success btn-sm decision-btn" title="Approve"><i class="fas fa-check"></i></button>
+                            </form>
+                            <form action="{{ url_for('main.reject_entity', entity_type='playlist', entity_id=pl.id) }}" method="POST">
+                                <button class="btn btn-outline-danger btn-sm decision-btn" title="Reject"><i class="fas fa-times"></i></button>
+                            </form>
+                        </div>
+                    </div>
+                    {% else %}
+                    <div class="list-group-item text-muted small">No pending playlists.</div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-lg-4">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white">
+                    <h6 class="fw-bold m-0"><i class="fas fa-object-ungroup text-warning me-2"></i>Pending Templates ({{ pending_templates|length }})</h6>
+                </div>
+                <div class="list-group list-group-flush category-scroll">
+                    {% for mod, tpl in pending_templates %}
+                    <div class="list-group-item category-item">
+                        <div class="category-meta">
+                            <div class="fw-bold text-truncate">{{ tpl.name }}
+                                <a href="{{ url_for('main.render_template_public', id=tpl.id) }}" target="_blank" class="small text-decoration-none ms-1">
+                                    <i class="fas fa-up-right-from-square me-1"></i>
+                                </a>
+                            </div>
+                            <small class="creator-tag d-block"><i class="fas fa-user-tag me-1"></i>{{ mod.creator.username if mod.creator else 'Unknown' }}</small>
+                        </div>
+                        <div class="d-inline-flex gap-1">
+                            <form action="{{ url_for('main.approve_entity', entity_type='template', entity_id=tpl.id) }}" method="POST">
+                                <button class="btn btn-success btn-sm decision-btn" title="Approve"><i class="fas fa-check"></i></button>
+                            </form>
+                            <form action="{{ url_for('main.reject_entity', entity_type='template', entity_id=tpl.id) }}" method="POST">
+                                <button class="btn btn-outline-danger btn-sm decision-btn" title="Reject"><i class="fas fa-times"></i></button>
+                            </form>
+                        </div>
+                    </div>
+                    {% else %}
+                    <div class="list-group-item text-muted small">No pending templates.</div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-lg-4">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white">
+                    <h6 class="fw-bold m-0"><i class="fas fa-poll text-success me-2"></i>Pending Surveys ({{ pending_surveys|length }})</h6>
+                </div>
+                <div class="list-group list-group-flush category-scroll">
+                    {% for mod, s in pending_surveys %}
+                    <div class="list-group-item category-item">
+                        <div class="category-meta">
+                            <div class="fw-bold text-truncate">{{ s.title }}
+                                <a href="{{ url_for('main.public_survey', id=s.id) }}" target="_blank" class="small text-decoration-none ms-1">
+                                    <i class="fas fa-up-right-from-square me-1"></i>
+                                </a>
+                            </div>
+                            <small class="creator-tag d-block"><i class="fas fa-user-tag me-1"></i>{{ mod.creator.username if mod.creator else 'Unknown' }}</small>
+                        </div>
+                        <div class="d-inline-flex gap-1">
+                            <form action="{{ url_for('main.approve_entity', entity_type='survey', entity_id=s.id) }}" method="POST">
+                                <button class="btn btn-success btn-sm decision-btn" title="Approve"><i class="fas fa-check"></i></button>
+                            </form>
+                            <form action="{{ url_for('main.reject_entity', entity_type='survey', entity_id=s.id) }}" method="POST">
+                                <button class="btn btn-outline-danger btn-sm decision-btn" title="Reject"><i class="fas fa-times"></i></button>
+                            </form>
+                        </div>
+                    </div>
+                    {% else %}
+                    <div class="list-group-item text-muted small">No pending surveys.</div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-4 mt-1">
+        <div class="col-12 col-lg-6">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white">
+                    <h6 class="fw-bold m-0"><i class="fas fa-desktop text-info me-2"></i>Pending Screens ({{ pending_screens|length }})</h6>
+                </div>
+                <div class="list-group list-group-flush category-scroll">
+                    {% for mod, sc in pending_screens %}
+                    <div class="list-group-item category-item">
+                        <div class="category-meta">
+                            <div class="fw-bold text-truncate">{{ sc.name }}
+                                <a href="{{ url_for('main.player', screen_identifier=sc.slug) }}" target="_blank" class="small text-decoration-none ms-1">
+                                    <i class="fas fa-up-right-from-square me-1"></i>
+                                </a>
+                            </div>
+                            <small class="creator-tag d-block"><i class="fas fa-user-tag me-1"></i>{{ mod.creator.username if mod.creator else 'Unknown' }}</small>
+                        </div>
+                        <div class="d-inline-flex gap-1">
+                            <form action="{{ url_for('main.approve_entity', entity_type='screen', entity_id=sc.id) }}" method="POST">
+                                <button class="btn btn-success btn-sm decision-btn" title="Approve"><i class="fas fa-check"></i></button>
+                            </form>
+                            <form action="{{ url_for('main.reject_entity', entity_type='screen', entity_id=sc.id) }}" method="POST">
+                                <button class="btn btn-outline-danger btn-sm decision-btn" title="Reject"><i class="fas fa-times"></i></button>
+                            </form>
+                        </div>
+                    </div>
+                    {% else %}
+                    <div class="list-group-item text-muted small">No pending screens.</div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-lg-6">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white">
+                    <h6 class="fw-bold m-0"><i class="fas fa-layer-group text-secondary me-2"></i>Pending Screen Groups ({{ pending_groups|length }})</h6>
+                </div>
+                <div class="list-group list-group-flush category-scroll">
+                    {% for mod, grp in pending_groups %}
+                    <div class="list-group-item category-item">
+                        <div class="category-meta">
+                            <div class="fw-bold text-truncate">{{ grp.name }}
+                                <a href="{{ url_for('main.groups_view') }}#group-{{ grp.id }}" target="_blank" class="small text-decoration-none ms-1">
+                                    <i class="fas fa-up-right-from-square me-1"></i>
+                                </a>
+                            </div>
+                            <small class="creator-tag d-block"><i class="fas fa-user-tag me-1"></i>{{ mod.creator.username if mod.creator else 'Unknown' }}</small>
+                        </div>
+                        <div class="d-inline-flex gap-1">
+                            <form action="{{ url_for('main.approve_entity', entity_type='screen_group', entity_id=grp.id) }}" method="POST">
+                                <button class="btn btn-success btn-sm decision-btn" title="Approve"><i class="fas fa-check"></i></button>
+                            </form>
+                            <form action="{{ url_for('main.reject_entity', entity_type='screen_group', entity_id=grp.id) }}" method="POST">
+                                <button class="btn btn-outline-danger btn-sm decision-btn" title="Reject"><i class="fas fa-times"></i></button>
+                            </form>
+                        </div>
+                    </div>
+                    {% else %}
+                    <div class="list-group-item text-muted small">No pending screen groups.</div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="previewModal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content bg-dark">
+            <div class="modal-header border-0 pb-0"><h6 class="modal-title text-white" id="previewTitle">Preview</h6><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body p-0 d-flex justify-content-center align-items-center preview-modal-body">
+                <div id="previewContent" class="w-100 h-100 d-flex justify-content-center align-items-center"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<form id="bulkForm" action="{{ url_for('main.bulk_moderate') }}" method="POST" class="d-none">
+    <input type="hidden" name="action" id="bulkActionInput">
+</form>
+
+<div class="modal fade" id="conflictModal" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-warning bg-opacity-10 border-0">
+                <h6 class="modal-title fw-bold text-warning-emphasis">
+                    <i class="fas fa-exclamation-triangle me-2"></i>Duplicate Filename
+                </h6>
+            </div>
+            <div class="modal-body text-center p-4">
+                <div class="mb-3">
+                    <i class="fas fa-file-alt fa-3x text-muted mb-3"></i>
+                    <p class="mb-1">A file named <strong id="conflictFileName" class="text-dark"></strong> already exists in the destination folder.</p>
+                    <small class="text-muted">How would you like to handle this approval?</small>
+                </div>
+                <div class="d-grid gap-2">
+                    <button class="btn btn-primary" id="btnKeepBoth">Keep Both (Rename approved file)</button>
+                    <button class="btn btn-outline-danger" id="btnReplace">Replace Existing (Delete old file)</button>
+                    <button class="btn btn-link text-muted text-decoration-none" data-bs-dismiss="modal">Cancel</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let selectedIds = new Set();
+    document.addEventListener('DOMContentLoaded', () => { switchView(localStorage.getItem('modView') || 'grid'); });
+
+    function switchView(view) {
+        localStorage.setItem('modView', view);
+        const grid = document.getElementById('gridView'), list = document.getElementById('listView');
+        const btnG = document.getElementById('btnGrid'), btnL = document.getElementById('btnList');
+        if (view === 'grid') {
+            grid.classList.remove('d-none'); list.classList.add('d-none');
+            btnG.classList.replace('btn-light', 'btn-secondary'); btnL.classList.replace('btn-secondary', 'btn-light');
+        } else {
+            list.classList.remove('d-none'); grid.classList.add('d-none');
+            btnL.classList.replace('btn-light', 'btn-secondary'); btnG.classList.replace('btn-secondary', 'btn-light');
+        }
+    }
+
+    function toggleSelect(id) {
+        if (selectedIds.has(id)) selectedIds.delete(id); else selectedIds.add(id);
+        updateUI();
+    }
+
+    function updateUI() {
+        document.querySelectorAll('.visual-checkbox').forEach(cb => {
+            const id = parseInt(cb.id.split('-').pop());
+            const checked = selectedIds.has(id);
+            cb.checked = checked;
+            const card = document.getElementById(`card-${id}`);
+            if(card) { checked ? card.classList.add('selected') : card.classList.remove('selected'); }
+            const row = document.getElementById(`row-${id}`);
+            if(row) checked ? row.classList.add('table-primary') : row.classList.remove('table-primary');
+        });
+        
+        const actions = document.getElementById('bulkActions');
+        const emptyHint = document.getElementById('emptyStateHint');
+        document.getElementById('selectedCount').innerText = selectedIds.size;
+        
+        if (selectedIds.size > 0) {
+            actions.classList.remove('d-none'); actions.classList.add('d-flex');
+            if(emptyHint) emptyHint.classList.add('d-none');
+        } else {
+            actions.classList.add('d-none'); actions.classList.remove('d-flex');
+            if(emptyHint && {{ 'true' if media else 'false' }}) emptyHint.classList.remove('d-none');
+        }
+    }
+
+    function submitBulk(action) {
+        if(!confirm(`Confirm ${action} for selected items?`)) return;
+        const form = document.getElementById('bulkForm');
+        document.getElementById('bulkActionInput').value = action;
+        form.querySelectorAll('input[name="media_ids"]').forEach(e => e.remove());
+        selectedIds.forEach(id => {
+            const el = document.createElement('input'); el.type='hidden'; el.name='media_ids'; el.value=id;
+            form.appendChild(el);
+        });
+        form.submit();
+    }
+
+    function openPreview(event, type, url, title) {
+        event.stopPropagation();
+        const container = document.getElementById('previewContent');
+        document.getElementById('previewTitle').innerText = title; container.innerHTML = '';
+        let el;
+        if (type === 'image') { el = document.createElement('img'); el.src = url; el.className = 'preview-media-element'; }
+        else if (type === 'video') { el = document.createElement('video'); el.src = url; el.controls = true; el.autoplay = true; el.className = 'preview-media-element'; }
+        else if (type === 'youtube') { el = document.createElement('iframe'); el.src = `https://www.youtube.com/embed/${url}?autoplay=1`; el.className = 'preview-youtube-iframe'; }
+        else if (type === 'web') { el = document.createElement('iframe'); el.src = url; el.className = 'preview-web-iframe'; }
+        if (el) container.appendChild(el);
+        const modal = new bootstrap.Modal(document.getElementById('previewModal')); modal.show();
+        document.getElementById('previewModal').addEventListener('hidden.bs.modal', function () { container.innerHTML = ''; });
+    }
+
+    async function handleApproveClick(event, mediaId, filename, folderId) {
+        if (event) event.preventDefault();
+        if (event) event.stopPropagation();
+        
+        try {
+            // 1. Fetch fresh list of approved files in the target folder
+            const fetchUrl = folderId ? `/api/folder/${folderId}/files` : '/api/folder/root/files';
+            const response = await fetch(fetchUrl);
+            const existingFiles = await response.json();
+        
+            // 2. Check for conflict (Case Insensitive)
+            const conflict = existingFiles.find(f => f.name.toLowerCase() === filename.toLowerCase());
+        
+            if (conflict) {
+                // Show Conflict Modal
+                const decision = await showConflictModal(filename);
+                
+                if (decision === 'replace') {
+                    // Delete the existing approved file first (AJAX)
+                    await fetch(`/media/delete/${conflict.id}`, { 
+                        method: 'POST', 
+                        headers: {'X-Requested-With': 'XMLHttpRequest'} 
+                    });
+                    performApprove(mediaId);
+                } else if (decision === 'keep') {
+                    // Rename the pending file to something unique before approving
+                    const newName = generateUniqueNameForTarget(filename, existingFiles);
+                    const renameData = new FormData();
+                    renameData.append('name', newName);
+                    
+                    await fetch(`/media/rename/${mediaId}`, { 
+                        method: 'POST', 
+                        body: renameData 
+                    });
+                    performApprove(mediaId);
+                }
+                // If user cancels (closes modal), do nothing.
+            } else {
+                // No conflict, approve normally
+                performApprove(mediaId);
+            }
+        } catch (err) {
+            console.error("Moderation error:", err);
+            // Fallback: if script fails, just try standard approval
+            performApprove(mediaId);
+        }
+    }
+    
+    function performApprove(id) {
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = `/media/approve/${id}`;
+        document.body.appendChild(form);
+        form.submit();
+    }
+    
+    function showConflictModal(filename) {
+        return new Promise((resolve) => {
+            document.getElementById('conflictFileName').innerText = filename;
+            const modalEl = document.getElementById('conflictModal');
+            const modal = new bootstrap.Modal(modalEl);
+            
+            const btnKeep = document.getElementById('btnKeepBoth');
+            const btnReplace = document.getElementById('btnReplace');
+        
+            // Clean up previous listeners to prevent multiple triggers
+            btnKeep.onclick = () => { modal.hide(); resolve('keep'); };
+            btnReplace.onclick = () => { modal.hide(); resolve('replace'); };
+            
+            modal.show();
+            
+            // If modal is closed without picking an option
+            modalEl.addEventListener('hidden.bs.modal', () => {
+                resolve('cancel');
+            }, { once: true });
+        });
+    }
+    
+    // Ensure this naming helper matches your Library exactly (filename_1.ext)
+    function generateUniqueNameForTarget(originalName, targetList) {
+        let name = originalName;
+        let counter = 1;
+        const parts = name.split('.');
+        const ext = parts.length > 1 ? '.' + parts.pop() : '';
+        const base = parts.join('.');
+    
+        let newName = name;
+        while (targetList.some(m => m.name.toLowerCase() === newName.toLowerCase())) {
+            newName = `${base}_${counter}${ext}`;
+            counter++;
+        }
+        return newName;
+    }
+</script>
+{% endblock %}

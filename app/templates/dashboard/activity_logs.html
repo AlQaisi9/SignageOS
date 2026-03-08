@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold m-0"><i class="fas fa-clipboard-list text-primary me-2"></i>Activity Logs</h2>
+            <p class="text-muted m-0 small">Track who did what and when across the system.</p>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-3">
+        <div class="card-body">
+            <form method="GET" action="{{ url_for('main.activity_logs_view') }}" class="row g-2">
+                <div class="col-12 col-md-3">
+                    <input type="text" name="q" class="form-control form-control-sm" placeholder="Search user, action, path..." value="{{ search_query or '' }}">
+                </div>
+                <div class="col-6 col-md-2">
+                    <select name="module" class="form-select form-select-sm">
+                        <option value="">All Modules</option>
+                        {% for mod in module_options %}
+                        <option value="{{ mod }}" {{ 'selected' if module_filter == mod else '' }}>{{ mod|replace('_', ' ')|title }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-6 col-md-3">
+                    <select name="action" class="form-select form-select-sm">
+                        <option value="">All Actions</option>
+                        {% for action in action_options %}
+                        <option value="{{ action }}" {{ 'selected' if action_filter == action else '' }}>{{ action }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-3 col-md-2">
+                    <select name="method" class="form-select form-select-sm">
+                        <option value="">Method</option>
+                        {% for m in ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] %}
+                        <option value="{{ m }}" {{ 'selected' if method_filter == m else '' }}>{{ m }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-3 col-md-2">
+                    <input type="number" name="status" class="form-control form-control-sm" placeholder="Status" value="{{ status_filter or '' }}">
+                </div>
+                <div class="col-12 col-md-1 d-grid">
+                    <button class="btn btn-sm btn-primary">Filter</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>When</th>
+                        <th>Activity</th>
+                        <th>Status</th>
+                        <th>IP</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for log in logs %}
+                    <tr>
+                        <td class="small text-muted">{{ log.created_at.strftime('%Y-%m-%d %H:%M:%S') if log.created_at else '-' }}</td>
+                        <td style="max-width: 520px;">
+                            <div class="small fw-semibold">{{ log.event_message }}</div>
+                            <div class="text-muted" style="font-size: 0.72rem;">
+                                <span class="badge bg-primary bg-opacity-10 text-primary border me-1">{{ log.module|replace('_', ' ')|title }}</span>
+                                {{ log.method }} {{ log.path }}
+                            </div>
+                            {% if log.details_preview %}
+                            <div class="text-muted mt-1" style="font-size: 0.7rem;" title="{{ log.details_preview }}">{{ log.details_preview }}</div>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if log.status_code and log.status_code >= 400 %}
+                                <span class="badge bg-danger">{{ log.status_code }}</span>
+                            {% else %}
+                                <span class="badge bg-success">{{ log.status_code or '-' }}</span>
+                            {% endif %}
+                        </td>
+                        <td class="small text-muted">{{ log.ip_address or '-' }}</td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="4" class="text-center py-5 text-muted">
+                            <i class="fas fa-history fa-2x mb-2 opacity-25"></i>
+                            <p class="m-0">No activity records found.</p>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% if logs_pagination and logs_pagination.pages > 1 %}
+    <div class="d-flex justify-content-center mt-4">
+        <nav aria-label="Activity log pages">
+            <ul class="pagination pagination-sm mb-0">
+                <li class="page-item {{ 'disabled' if not logs_pagination.has_prev else '' }}">
+                    {% if logs_pagination.has_prev %}
+                    <a class="page-link" href="{{ url_for('main.activity_logs_view', page=logs_pagination.prev_num, q=search_query, module=module_filter, action=action_filter, method=method_filter, status=status_filter) }}">Previous</a>
+                    {% else %}
+                    <span class="page-link">Previous</span>
+                    {% endif %}
+                </li>
+                {% for p in logs_pagination.iter_pages(left_edge=1, right_edge=1, left_current=1, right_current=2) %}
+                    {% if p %}
+                    <li class="page-item {{ 'active' if p == logs_pagination.page else '' }}">
+                        <a class="page-link" href="{{ url_for('main.activity_logs_view', page=p, q=search_query, module=module_filter, action=action_filter, method=method_filter, status=status_filter) }}">{{ p }}</a>
+                    </li>
+                    {% else %}
+                    <li class="page-item disabled"><span class="page-link">…</span></li>
+                    {% endif %}
+                {% endfor %}
+                <li class="page-item {{ 'disabled' if not logs_pagination.has_next else '' }}">
+                    {% if logs_pagination.has_next %}
+                    <a class="page-link" href="{{ url_for('main.activity_logs_view', page=logs_pagination.next_num, q=search_query, module=module_filter, action=action_filter, method=method_filter, status=status_filter) }}">Next</a>
+                    {% else %}
+                    <span class="page-link">Next</span>
+                    {% endif %}
+                </li>
+            </ul>
+        </nav>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
