@@ -1,75 +1,93 @@
-# Enterprise Signage System (SignageOS)
+# SignageOS
 
-**SignageOS** is an enterprise-grade web application designed to manage fleets of digital signage screens. It provides a centralized dashboard for administrators to upload media, create scheduled playlists, and deploy complex layouts to remote screens. The system utilizes WebSockets for real-time synchronization and Service Workers for offline playback reliability.
+SignageOS is a Flask-based digital signage platform for managing screens, media libraries, playlists, layouts, and audience engagement tools from one admin console.
 
-## 🚀 Key Features
+## New and Updated Features
 
-### 📺 Fleet Management
-* **Real-time Monitoring:** Dashboard view of online/offline status for all registered screens.
-* **Screen Grouping:** Organize screens into groups to apply shared settings and content simultaneously.
-* **Remote Control:** Force refresh, assign playlists, or trigger emergency broadcasts instantly.
+### Security and Access
+- Login protection with Google reCAPTCHA verification.
+- Role-based access control for `super_admin`, `dept_admin`, and uploader users.
+- Department-scoped visibility to isolate users and content.
+- Session hardening and authenticated CSRF checks for protected actions.
+- Login rate limiting to reduce brute-force attempts.
 
-### 🎨 Visual Layout Designer
-* **Multi-Zone Support:** Create custom screen layouts with multiple content zones (e.g., main video area + sidebars).
-* **Drag-and-Drop Editor:** Visual interface to resize and position zones, supporting both Landscape (16:9) and Portrait (9:16) orientations.
-* **Inheritance:** Screens can inherit layouts from their assigned groups.
+### Screen and Content Operations
+- Real-time screen sync and status updates over Socket.IO.
+- Screen grouping for bulk assignment and easier operations.
+- Playlist scheduling with date/time/day controls.
+- Multi-zone layout and template workflows for advanced screen composition.
+- Emergency override support for urgent broadcasts.
 
-### 📅 Advanced Scheduling & Playlists
-* **Content Scheduling:** Schedule items by specific date ranges, time of day, and days of the week.
-* **Media Support:** Supports Images, Videos (MP4), YouTube links, and Web pages (IFrames).
-* **Drag-and-Drop Builder:** Easily reorder playlist items using a visual interface.
+### Moderation and Governance
+- Moderation queue for pending content and controlled publishing.
+- Activity logging for security and operational auditing.
+- Department-aware approvals and visibility rules.
 
-### 🛡️ Enterprise Security & Roles
-* **Role-Based Access Control (RBAC):** Distinct roles for Super Admins, Department Admins, and Uploaders.
-* **Department Isolation:** Users and content can be segregated by department.
-* **Content Moderation:** Uploaded content enters a "pending" queue for admin approval before going live.
+### Engagement and Reporting
+- Built-in survey builder and public survey views.
+- Survey response export support (Excel workflow).
+- Global ticker messages for organization-wide announcements.
 
-### 📊 Interactive Features
-* **Survey Builder:** Create custom surveys with QR code integration for audience engagement.
-* **Live Ticker:** Global scrolling text ticker for announcements.
-* **Emergency Override:** One-click emergency broadcast mode that takes over all screens.
+## Tech Stack
+- Backend: Flask, SQLAlchemy, Flask-Login, Flask-Migrate
+- Realtime: Flask-SocketIO (eventlet)
+- Frontend: Jinja2 templates, Bootstrap 5, vanilla JavaScript
+- Storage: Local uploads and Cloudflare R2 support
+- Utilities: Pillow, pdf2image, pandas, xlsxwriter
 
-## 🛠️ Tech Stack
+## Quick Start
 
-* **Backend:** Python, Flask, SQLAlchemy
-* **Real-time Communication:** Flask-SocketIO
-* **Frontend:** HTML5, Bootstrap 5, JavaScript (Vanilla)
-* **Player Engine:** Web-based player with Service Worker caching for offline resilience.
-
-## 🔧 Installation
-
-**1. Clone the repository**
+1. Clone the repository
 ```bash
-git clone [https://github.com/yourusername/signage-os.git](https://github.com/yourusername/signage-os.git)
+git clone https://github.com/yourusername/signage-os.git
 cd signage-os
 ```
 
-**2. Create a virtual environment**
+2. Create and activate a virtual environment
 ```bash
 # Linux/macOS
 python3 -m venv venv
 source venv/bin/activate
 
-# Windows
+# Windows (PowerShell)
 python -m venv venv
-venv\Scripts\activate
+.\venv\Scripts\Activate.ps1
 ```
 
-**3. Install dependencies**
+3. Install dependencies
 ```bash
 pip install -r requirements.txt
 ```
 
-**4. Run the application**
+4. Configure environment variables in `.env`
+```env
+SECRET_KEY=change-me
+FLASK_ENV=production
+DATABASE_URL=sqlite:///signage.db
+
+# reCAPTCHA (required only when enabled)
+RECAPTCHA_ENABLED=1
+RECAPTCHA_SITE_KEY=your_site_key
+RECAPTCHA_SECRET_KEY=your_secret_key
+```
+
+5. Run the app
 ```bash
 python run.py
 ```
-The server will start at http://0.0.0.0:5000.
 
+App default URL: `http://127.0.0.1:5000`
 
-Default Credentials
-The database will seed a default super admin user on the first run:
-```bash
-Username: admin
-Password: admin
-```
+## Default Admin
+
+If your setup seeds defaults, use:
+- Username: `admin`
+- Password: `admin`
+
+Change default credentials immediately in non-dev environments.
+
+## Deployment Notes
+- Set secure cookie flags in production (`SESSION_COOKIE_SECURE=1`, `REMEMBER_COOKIE_SECURE=1`).
+- Configure allowed Socket.IO origins with `SOCKETIO_CORS_ALLOWED_ORIGINS`.
+- Add valid hostnames in your Google reCAPTCHA configuration.
+- If using R2, configure `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY`, `R2_SECRET_KEY`, `R2_ENDPOINT`, and `R2_PUBLIC_DOMAIN`.
