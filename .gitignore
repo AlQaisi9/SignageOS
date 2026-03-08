@@ -11,6 +11,7 @@ env/
 # Environment variables
 .env
 .env.*
+config.py
 
 # Databases
 *.db
