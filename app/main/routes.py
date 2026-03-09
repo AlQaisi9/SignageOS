@@ -177,6 +177,13 @@ def apply_moderation_visibility(query, ModelClass, entity_type):
         )
     return query.filter(~ModelClass.id.in_(pending_ids))
 
+def apply_pending_entity_exclusion(query, ModelClass, entity_type):
+    pending_subquery = db.session.query(ModerationItem.entity_id).filter_by(
+        entity_type=entity_type,
+        status='pending'
+    )
+    return query.filter(~ModelClass.id.in_(pending_subquery))
+
 def get_authorized_templates():
     query = Template.query
     if current_user.role == 'dept_admin' and current_user.department_id:
@@ -194,6 +201,39 @@ def get_authorized_surveys():
         return apply_moderation_visibility(query, Survey, 'survey')
     query = query.filter_by(created_by=current_user.id)
     return apply_moderation_visibility(query, Survey, 'survey')
+
+def get_assignable_playlists():
+    return apply_pending_entity_exclusion(get_authorized_query(Playlist), Playlist, 'playlist')
+
+def get_assignable_groups():
+    return apply_pending_entity_exclusion(get_authorized_query(ScreenGroup), ScreenGroup, 'screen_group')
+
+def get_selectable_templates():
+    return apply_pending_entity_exclusion(get_authorized_templates(), Template, 'template')
+
+def get_selectable_surveys(active_only=False):
+    query = apply_pending_entity_exclusion(get_authorized_surveys(), Survey, 'survey')
+    if active_only:
+        query = query.filter_by(active=True)
+    return query
+
+def _safe_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+def sanitize_zone_map_assignments(zone_map):
+    if not isinstance(zone_map, dict):
+        return zone_map, None
+
+    allowed_playlist_ids = {row.id for row in get_assignable_playlists().all()}
+    cleaned = {}
+    for key, raw_value in zone_map.items():
+        parsed = _safe_int(raw_value)
+        cleaned[key] = parsed if parsed and parsed in allowed_playlist_ids else ""
+
+    return cleaned, _safe_int(cleaned.get("zone_1"))
 
 def check_survey_permission(survey):
     if current_user.role == 'super_admin':
@@ -1049,8 +1089,8 @@ def manage_playlist(id):
     playlist = get_authorized_query(Playlist).filter_by(id=id).first_or_404()
 
     library_media = get_authorized_media().order_by(Media.created_at.desc()).all()
-    surveys = Survey.query.filter_by(active=True).order_by(Survey.created_at.desc()).all()
-    templates = get_authorized_templates().order_by(Template.created_at.desc()).all()
+    surveys = get_selectable_surveys(active_only=True).order_by(Survey.created_at.desc()).all()
+    templates = get_selectable_templates().order_by(Template.created_at.desc()).all()
 
     template_ids = set()
     item_template_map = {}
@@ -1119,7 +1159,7 @@ def save_playlist(id):
         days = raw.get('days_of_week') or "0,1,2,3,4,5,6"
 
         if template_id:
-            template_obj = get_authorized_templates().filter_by(id=template_id).first()
+            template_obj = get_selectable_templates().filter_by(id=template_id).first()
             if not template_obj:
                 continue
 
@@ -1148,7 +1188,7 @@ def save_playlist(id):
             survey_id = None
 
         elif survey_id:
-            survey = get_authorized_surveys().filter_by(id=survey_id).first()
+            survey = get_selectable_surveys(active_only=True).filter_by(id=survey_id).first()
             if not survey:
                 continue
             media_id = None
@@ -1352,8 +1392,8 @@ def screens_view():
                 is_online = True
         s.is_online = is_online
         
-    groups = get_authorized_query(ScreenGroup).all()
-    playlists = get_authorized_query(Playlist).all()
+    groups = get_assignable_groups().all()
+    playlists = get_assignable_playlists().all()
     screen_moderation = get_entity_moderation_map('screen')
     return render_template(
         'dashboard/screens.html',
@@ -1380,7 +1420,7 @@ def groups_view():
         error_out=False
     )
     groups = groups_pagination.items
-    playlists = get_authorized_query(Playlist).all()
+    playlists = get_assignable_playlists().all()
     now = datetime.utcnow()
     for g in groups:
         for s in g.screens:
@@ -1440,7 +1480,9 @@ def update_screen_details(id):
     screen = get_authorized_query(Screen).filter_by(id=id).first_or_404()
     new_name = request.form.get('name') or screen.name
     group_id_raw = request.form.get('group_id')
-    group_id = int(group_id_raw) if group_id_raw else None
+    group_id = _safe_int(group_id_raw) if group_id_raw else None
+    if group_id and not get_assignable_groups().filter_by(id=group_id).first():
+        group_id = None
 
     global_vol = screen.volume if screen.volume is not None else 100
     gv_raw = request.form.get('global_volume')
@@ -1474,12 +1516,9 @@ def update_screen_details(id):
         if zone_map_json:
             try:
                 zone_map = json.loads(zone_map_json)
-                if "zone_1" in zone_map and zone_map["zone_1"]:
-                    legacy_playlist_id = int(zone_map["zone_1"])
-                else:
-                    legacy_playlist_id = None
-            except (json.JSONDecodeError, ValueError):
+            except json.JSONDecodeError:
                 pass
+        zone_map, legacy_playlist_id = sanitize_zone_map_assignments(zone_map)
 
     # Non-super-admin edits are staged for moderation and do not go live immediately.
     if current_user.role != 'super_admin':
@@ -1582,12 +1621,9 @@ def update_group_details(id):
     if zone_map_json:
         try:
             zone_map = json.loads(zone_map_json)
-            if "zone_1" in zone_map and zone_map["zone_1"]:
-                legacy_playlist_id = int(zone_map["zone_1"])
-            else:
-                legacy_playlist_id = None
-        except (json.JSONDecodeError, ValueError):
+        except json.JSONDecodeError:
             pass
+    zone_map, legacy_playlist_id = sanitize_zone_map_assignments(zone_map)
 
     # Non-super-admin edits are staged for moderation and do not go live immediately.
     if current_user.role != 'super_admin':
@@ -1639,8 +1675,15 @@ def assign_group():
     if not can_manage_infrastructure(): return redirect(url_for('main.dashboard'))
     
     screen = get_authorized_query(Screen).filter_by(id=request.form.get('screen_id')).first_or_404()
-    group_id = request.form.get('group_id')
-    screen.group_id = group_id if group_id else None
+    group_id = _safe_int(request.form.get('group_id'))
+    if group_id:
+        group = get_assignable_groups().filter_by(id=group_id).first()
+        if not group:
+            flash("Selected group is pending approval and cannot be assigned yet.", "warning")
+            return redirect(request.referrer or url_for('main.dashboard'))
+        screen.group_id = group.id
+    else:
+        screen.group_id = None
     db.session.commit()
     audit_action('screen.assign_group', details={'screen_id': screen.id, 'group_id': screen.group_id})
     return redirect(request.referrer or url_for('main.dashboard'))
@@ -1655,8 +1698,15 @@ def assign_playlist():
     else:
         target = get_authorized_query(Screen).filter_by(id=request.form.get('screen_id')).first_or_404()
         
-    playlist_id = request.form.get('playlist_id')
-    target.playlist_id = playlist_id if playlist_id else None
+    playlist_id = _safe_int(request.form.get('playlist_id'))
+    if playlist_id:
+        playlist = get_assignable_playlists().filter_by(id=playlist_id).first()
+        if not playlist:
+            flash("Selected playlist is pending approval and cannot be assigned yet.", "warning")
+            return redirect(request.referrer or url_for('main.dashboard'))
+        target.playlist_id = playlist.id
+    else:
+        target.playlist_id = None
     db.session.commit()
     audit_action('assign.playlist', details={
         'target_type': 'group' if 'group_id' in request.form else 'screen',
@@ -2944,7 +2994,7 @@ def api_sync(screen_identifier):
 
                 if template_id:
                     template_obj = Template.query.get(template_id)
-                    if template_obj:
+                    if template_obj and not is_entity_pending('template', template_obj.id):
                         rev = template_layout_revision(template_obj.layout_json)
                         data['type'] = 'web'
                         data['filename'] = f"Template: {template_obj.name}"
@@ -2965,6 +3015,8 @@ def api_sync(screen_identifier):
                         data['url'] = f"{Config.R2_PUBLIC_DOMAIN}/{item.media.filename}"
 
             elif item.survey:
+                if is_entity_pending('survey', item.survey.id):
+                    continue
                 data['type'] = 'web' # Surveys render as web pages (iframe)
                 data['url'] = url_for('main.public_survey', id=item.survey.id, _external=True)
                 data['filename'] = f"Survey: {item.survey.title}"
@@ -3074,7 +3126,7 @@ def api_playlist_preview(playlist_id):
 
                 if template_id:
                     template_obj = Template.query.get(template_id)
-                    if template_obj:
+                    if template_obj and not is_entity_pending('template', template_obj.id):
                         rev = template_layout_revision(template_obj.layout_json)
                         data['type'] = 'web'
                         data['filename'] = f"Template: {template_obj.name}"
@@ -3092,6 +3144,8 @@ def api_playlist_preview(playlist_id):
                        # --- USE R2 PUBLIC URL ---
                        data['url'] = f"{Config.R2_PUBLIC_DOMAIN}/{item.media.filename}"
             elif item.survey:
+                if is_entity_pending('survey', item.survey.id):
+                    continue
                 data['type'] = 'web'
                 data['url'] = url_for('main.public_survey', id=item.survey.id, _external=True)
                 data['filename'] = f"Survey: {item.survey.title}"

@@ -116,6 +116,7 @@
                                         <option value="">(Empty / Black)</option>
                                         {% for p in playlists %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
                                     </select>
+                                    <small class="text-muted d-block mt-1">Pending items are hidden until approved.</small>
                                 </div>
 
                                 <div class="mb-3">
