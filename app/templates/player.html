@@ -132,7 +132,7 @@
     <div id="ticker-bar"><div class="ticker-content" id="ticker-text"></div></div>
 
     <script>
-        const SCREEN_ID = {{ screen_id }};
+        const SCREEN_ID = {{ screen_id | tojson }};
         
         // Dynamic API Endpoint
         // If 'api_url' is passed (Preview Mode), use it. 

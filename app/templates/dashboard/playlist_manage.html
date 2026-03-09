@@ -65,7 +65,12 @@
                                     {% elif item.media.file_type == 'video' %}
                                         <video src="{{ r2_domain }}/{{ item.media.filename }}#t=0.5" class="w-100 h-100 bg-dark" style="object-fit: cover;" preload="metadata"></video>
                                     {% elif item.media.file_type == 'youtube' %}
-                                        <img src="https://img.youtube.com/vi/{{ item.media.filename }}/default.jpg" class="w-100 h-100" style="object-fit: cover;">
+                                        <img src="https://img.youtube.com/vi/{{ item.media.filename }}/mqdefault.jpg" class="w-100 h-100" style="object-fit: cover;">
+                                        <div class="position-absolute top-0 end-0 p-1 pointer-events-none">
+                                            <div class="bg-white rounded-circle d-flex align-items-center justify-content-center shadow-sm" style="width: 16px; height: 16px;">
+                                                <i class="fab fa-youtube text-danger" style="font-size: 10px;"></i>
+                                            </div>
+                                        </div>
                                     {% elif item.media.file_type == 'qr' %}
                                         <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data={{ item.media.filename | urlencode }}" class="w-100 h-100 bg-white" style="object-fit: contain; padding: 2px;">
                                     {% else %}
@@ -497,7 +502,10 @@
         if (item.survey_id) return `<i class="fas fa-poll text-success me-1"></i> ${getCardTitle('survey', item.survey_id)}`;
         if (item.template_id) return `<i class="fas fa-object-group text-warning me-1"></i> ${getCardTitle('template', item.template_id)}`;
         const mediaType = item.type || 'all';
-        const icon = mediaType === 'video' ? 'fa-video' : mediaType === 'youtube' ? 'fa-youtube' : mediaType === 'qr' ? 'fa-qrcode' : mediaType === 'web' ? 'fa-globe' : 'fa-image';
+        if (mediaType === 'youtube') {
+            return `<i class="fab fa-youtube text-danger me-1"></i> ${getCardTitle(mediaType, item.media_id)}`;
+        }
+        const icon = mediaType === 'video' ? 'fa-video' : mediaType === 'qr' ? 'fa-qrcode' : mediaType === 'web' ? 'fa-globe' : 'fa-image';
         return `<i class="fas ${icon} text-primary me-1"></i> ${getCardTitle(mediaType, item.media_id)}`;
     }
 
@@ -505,6 +513,55 @@
         if (parseInt(item.duration, 10) === -1) return '<i class="fas fa-infinity me-1"></i> Forever';
         if (item.type === 'video' || item.type === 'youtube') return '<i class="fas fa-play-circle me-1"></i> Full';
         return `${item.duration}s`;
+    }
+
+    function getSequenceThumbHtml(item) {
+        if (item.survey_id) {
+            return '<i class="fas fa-poll text-success"></i>';
+        }
+        if (item.template_id) {
+            return '<i class="fas fa-object-group text-warning"></i>';
+        }
+        const mediaType = item.type || 'image';
+        const mediaId = item.media_id;
+        const mediaCard = mediaId ? document.querySelector(`.media-card[data-id="${mediaId}"][data-type="${mediaType}"]`) : null;
+
+        if (mediaType === 'youtube') {
+            const img = mediaCard ? mediaCard.querySelector('img') : null;
+            const src = img ? img.getAttribute('src') : '';
+            if (src) {
+                return `
+                    <img src="${src}" class="w-100 h-100" style="object-fit: cover;">
+                    <div class="position-absolute top-0 end-0 p-1 pointer-events-none">
+                        <div class="bg-white rounded-circle d-flex align-items-center justify-content-center shadow-sm" style="width: 16px; height: 16px;">
+                            <i class="fab fa-youtube text-danger" style="font-size: 10px;"></i>
+                        </div>
+                    </div>
+                `;
+            }
+            return '<i class="fab fa-youtube text-danger"></i>';
+        }
+        if (mediaType === 'image' || mediaType === 'qr') {
+            const img = mediaCard ? mediaCard.querySelector('img') : null;
+            const src = img ? img.getAttribute('src') : '';
+            if (src) {
+                const fit = mediaType === 'qr' ? 'contain' : 'cover';
+                const extra = mediaType === 'qr' ? ' background: #fff; padding: 2px;' : '';
+                return `<img src="${src}" class="w-100 h-100" style="object-fit: ${fit};${extra}">`;
+            }
+        }
+        if (mediaType === 'video') {
+            const video = mediaCard ? mediaCard.querySelector('video') : null;
+            const src = video ? video.getAttribute('src') : '';
+            if (src) {
+                return `<video src="${src}" class="w-100 h-100 bg-dark" style="object-fit: cover;" preload="metadata"></video>`;
+            }
+            return '<i class="fas fa-video text-muted"></i>';
+        }
+        if (mediaType === 'web') {
+            return '<i class="fas fa-globe text-info"></i>';
+        }
+        return '<i class="fas fa-layer-group text-muted"></i>';
     }
 
     function appendDraftItem(item) {
@@ -530,7 +587,7 @@
         row.innerHTML = `
             <div class="me-3 text-muted cursor-move"><i class="fas fa-grip-vertical"></i></div>
             <div class="me-3 bg-white rounded overflow-hidden position-relative border d-flex align-items-center justify-content-center" style="width: 60px; height: 40px;">
-                <i class="fas fa-layer-group text-muted"></i>
+                ${getSequenceThumbHtml(item)}
             </div>
             <div class="flex-grow-1" style="min-width: 0;">
                 <div class="d-flex justify-content-between align-items-center">

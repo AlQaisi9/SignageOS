@@ -5,12 +5,24 @@
 
 <script>
     const TEMPLATE_ID = {{ template.id }};
-    const TEMPLATE_WIDTH = {{ template.width }};
-    const TEMPLATE_HEIGHT = {{ template.height }};
+    let TEMPLATE_WIDTH = {{ template.width }};
+    let TEMPLATE_HEIGHT = {{ template.height }};
     const INITIAL_DATA = {{ template.layout_json | tojson | safe if template.layout_json else 'null' }};
 </script>
 
 <style>
+    html, body {
+        height: 100%;
+        overflow: hidden;
+    }
+
+    .main-content {
+        padding: 0 !important;
+        min-height: 100dvh !important;
+        height: 100dvh !important;
+        overflow: hidden !important;
+    }
+
     .accordion-button:not(.collapsed) { background-color: #f8f9fa; color: #0d6efd; box-shadow: inset 0 -1px 0 rgba(0,0,0,.125); }
     .accordion-button { padding: 0.6rem 1rem; }
     .layer-item:hover { background-color: #f1f3f5; }
@@ -38,15 +50,34 @@
         #templateNameContainer { display: none !important; } /* Hide name on super small screens to save space for tools */
     }
 
+    .template-name-chip {
+        background: linear-gradient(180deg, #f8f9fa 0%, #eef2f7 100%);
+        border: 1px solid #dbe3ee;
+        border-radius: 10px;
+        padding: 0.3rem 0.6rem;
+        min-width: 180px;
+    }
+
+    .template-name-chip .template-label {
+        font-size: 0.65rem;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+    }
+
 </style>
 
 <div class="editor-navbar d-flex justify-content-between align-items-center bg-white shadow-sm px-3 py-2 border-bottom">
     <div class="d-flex align-items-center gap-2">
         <a href="{{ url_for('main.templates_view') }}" class="btn btn-sm btn-light border"><i class="fas fa-arrow-left"></i></a>
         
-        <div class="d-flex align-items-center bg-light rounded px-2 border" id="templateNameContainer">
-            <input type="text" id="templateName" class="form-control fw-bold border-0 bg-transparent fs-6 px-1" value="{{ template.name }}" style="max-width: 160px; box-shadow: none;" title="Rename Template" onchange="markUnsaved()">
-            <i class="fas fa-pen text-muted" style="font-size: 0.8rem;"></i>
+        <div class="d-flex align-items-center gap-2 template-name-chip" id="templateNameContainer">
+            <div class="bg-primary bg-opacity-10 text-primary rounded-circle d-flex align-items-center justify-content-center" style="width: 30px; height: 30px;">
+                <i class="fas fa-object-ungroup" style="font-size: 0.8rem;"></i>
+            </div>
+            <div class="d-flex flex-column flex-grow-1" style="min-width: 0;">
+                <span class="template-label text-muted fw-bold">Template</span>
+                <span id="templateNameDisplay" class="fw-bold text-truncate d-inline-block" title="{{ template.name }}">{{ template.name }}</span>
+            </div>
         </div>
     </div>
     
@@ -60,12 +91,15 @@
         
         <button class="btn btn-sm btn-outline-secondary d-none d-md-inline-block" onclick="undo()" title="Undo (Ctrl+Z)"><i class="fas fa-undo"></i></button>
         <button class="btn btn-sm btn-outline-secondary d-none d-md-inline-block" onclick="redo()" title="Redo (Ctrl+Shift+Z)"><i class="fas fa-redo"></i></button>
+        <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#canvasSettingsModal" title="Canvas Settings">
+            <i class="fas fa-cog"></i>
+        </button>
         <button class="btn btn-sm btn-primary fw-bold" id="btnSaveTemplate"><i class="fas fa-save"></i> <span class="d-none d-md-inline ms-1">Save</span></button>
         <button class="btn btn-sm btn-dark d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#propertiesOffcanvas"><i class="fas fa-sliders-h"></i></button>
     </div>
 </div>
 
-<div class="d-flex w-100 position-relative" style="height: calc(100vh - 60px); overflow: hidden;">
+<div class="d-flex w-100 position-relative" style="height: calc(100dvh - 60px); overflow: hidden;">
     <div class="editor-toolbar bg-light border-end p-2 d-flex flex-column gap-2 overflow-visible" style="width: 70px; z-index: 50;">
         <button class="tool-btn active" id="btnSelectTool" onclick="setVectorMode('select')" title="Standard Selection"><i class="fas fa-mouse-pointer"></i></button>
         
@@ -114,131 +148,6 @@
         <button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button>
     </div>
     <div class="offcanvas-body p-0" id="mobilePropsContent"></div>
-</div>
-
-<div class="modal fade" id="mediaLibraryModal" tabindex="-1">
-    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content border-0 shadow-lg">
-            <div class="modal-header bg-white border-bottom align-items-center">
-                <h5 class="modal-title fw-bold text-dark" id="mediaLibraryModalTitle"><i class="fas fa-images text-primary me-2"></i>Library</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            
-            <div class="modal-body bg-light p-4" style="min-height: 65vh;">
-                <ul class="nav nav-tabs nav-fill mb-4" role="tablist">
-                    <li class="nav-item">
-                        <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabBrowse" onclick="browseModalFolder(null)">
-                            <i class="fas fa-folder-open me-2"></i>Library
-                        </button>
-                    </li>
-                    <li class="nav-item" id="uploadTabButton">
-                        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabModalUpload">
-                            <i class="fas fa-cloud-upload-alt me-2"></i>Upload New
-                        </button>
-                    </li>
-                </ul>
-
-                <div class="tab-content h-100">
-                    <div class="tab-pane fade show active h-100" id="tabBrowse">
-                        <div class="card border-0 shadow-sm mb-4">
-                            <div class="card-body p-2 d-flex flex-row justify-content-between align-items-center gap-3">
-                                
-                                <div class="d-flex align-items-center gap-2 flex-grow-1 overflow-hidden">
-                                    <button id="modalBackBtn" class="btn btn-light btn-sm border shadow-sm d-none flex-shrink-0" onclick="goBackModal()">
-                                        <i class="fas fa-level-up-alt"></i>
-                                    </button>
-                                    <nav aria-label="breadcrumb" class="overflow-hidden">
-                                        <ol class="breadcrumb mb-0 small fw-bold flex-nowrap">
-                                            <li class="breadcrumb-item"><a href="#" onclick="browseModalFolder(null)" class="text-decoration-none text-secondary"><i class="fas fa-home"></i></a></li>
-                                            <li class="breadcrumb-item active d-none text-truncate" id="modalCurrentFolderName"><span class="breadcrumb-pill py-0 px-2 shadow-none" id="modalFolderPill"></span></li>
-                                        </ol>
-                                    </nav>
-                                </div>
-
-                                <div class="d-flex gap-2 align-items-center flex-shrink-0 justify-content-end">
-                                    <div class="input-group input-group-sm border rounded bg-white shadow-sm" style="width: 200px;">
-                                        <span class="input-group-text bg-white border-0 ps-2"><i class="fas fa-search text-muted small"></i></span>
-                                        <input type="text" class="form-control border-0" placeholder="Search..." oninput="handleModalSearch(this.value)">
-                                    </div>
-                                    
-                                    <div id="modalViewControls" class="btn-group btn-group-sm shadow-sm ms-2" role="group">
-                                        <button class="btn btn-secondary" id="modalBtnGrid" onclick="switchModalView('grid')"><i class="fas fa-th-large"></i></button>
-                                        <button class="btn btn-light border" id="modalBtnList" onclick="switchModalView('list')"><i class="fas fa-list"></i></button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div id="modalBrowserLoader" class="text-center py-5 d-none"><div class="spinner-border text-primary"></div></div>
-                        <div id="modalFoldersGrid" class="row g-3 mb-4"></div>
-                        <div id="modalMediaGrid" class="row g-3 g-md-4 view-container"></div>
-                        
-                        <div id="modalMediaList" class="view-container d-none card border-0 shadow-sm">
-                            <div class="table-responsive">
-                                <table class="table table-hover align-middle mb-0">
-                                    <thead class="table-light">
-                                        <tr>
-                                            <th style="width: 80px;">Preview</th>
-                                            <th>Name</th>
-                                            <th class="d-none d-md-table-cell">Uploaded By</th>
-                                            <th class="d-none d-md-table-cell">Date</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="modalMediaListBody"></tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="tab-pane fade h-100" id="tabModalUpload">
-                        <form id="modalUploadForm" onsubmit="return false;">
-                            <div class="drop-zone p-5 bg-white border border-2 border-dashed rounded text-center mb-3 position-relative" id="dropArea">
-                                <div class="dz-message pointer-events-none">
-                                    <i class="fas fa-cloud-upload-alt fa-3x text-secondary mb-2"></i>
-                                    <h6 class="fw-bold text-dark mb-1">Drag & Drop files here</h6>
-                                    <small class="text-muted">or click to browse</small>
-                                </div>
-                                <div class="dz-preview d-none pointer-events-none">
-                                    <i class="fas fa-file-import fa-3x text-primary mb-2"></i>
-                                    <h6 class="fw-bold text-primary mb-1"><span id="fileCount">0</span> files selected</h6>
-                                    <small class="text-muted">Ready to upload</small>
-                                </div>
-                                <input type="file" name="file" id="modalFileInput" 
-                                       class="position-absolute top-0 start-0 w-100 h-100 opacity-0 cursor-pointer" 
-                                       multiple 
-                                       accept=".png,.jpg,.jpeg,.gif" 
-                                       onclick="this.value=null" 
-                                       onchange="handleFileSelect(this)">
-                            </div>
-                            
-                            <div class="alert alert-info py-2 small mb-3 d-flex align-items-center bg-white border">
-                                <i class="fas fa-info-circle fa-lg me-2 text-info"></i> 
-                                <div>
-                                    <strong class="text-dark">Allowed Formats:</strong><br>
-                                    <span class="text-muted">Images: .jpg, .png, .jpeg, .gif</span>
-                                </div>
-                            </div>
-
-                            <div id="uploadProgressContainer" class="d-none mb-3">
-                                <div class="d-flex justify-content-between small fw-bold mb-1">
-                                    <span>Uploading...</span>
-                                    <span id="uploadPercent">0%</span>
-                                </div>
-                                <div class="progress" style="height: 10px;">
-                                    <div id="uploadProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" role="progressbar" style="width: 0%"></div>
-                                </div>
-                                <small class="text-muted d-block mt-1 text-center fst-italic" id="uploadStatusText">Please wait, optimizing file...</small>
-                            </div>
-
-                            <button type="button" id="btnUpload" class="btn btn-primary w-100 py-2 fw-bold shadow-sm" onclick="handleModalAsyncUpload(document.getElementById('modalFileInput'))">
-                                <i class="fas fa-upload me-2"></i> Upload
-                            </button>
-                        </form>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
 </div>
 
 <template id="propsTemplate">
@@ -486,5 +395,37 @@
     </div>
 </div>
 
+<div class="modal fade" id="canvasSettingsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <form id="canvasSettingsForm" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Template Settings</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label small text-muted">Template Name</label>
+                    <input type="text" id="templateNameInput" class="form-control" value="{{ template.name }}" required>
+                </div>
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label small text-muted">Width (px)</label>
+                        <input type="number" id="canvasWidthInput" class="form-control" min="320" step="1" required>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small text-muted">Height (px)</label>
+                        <input type="number" id="canvasHeightInput" class="form-control" min="320" step="1" required>
+                    </div>
+                </div>
+                <p class="small text-muted mt-3 mb-0">All existing layers keep their positions and scale.</p>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-primary w-100" type="submit">Apply Settings</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script src="{{ url_for('static', filename='js/template_editor.js') }}"></script>
 {% endblock %}
+

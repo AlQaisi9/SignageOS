@@ -50,3 +50,5 @@ class Config:
     # Comma-separated origins. Empty means same-origin only.
     _socketio_origins_raw = os.environ.get('SOCKETIO_CORS_ALLOWED_ORIGINS', '').strip()
     SOCKETIO_CORS_ALLOWED_ORIGINS = [o.strip() for o in _socketio_origins_raw.split(',') if o.strip()] if _socketio_origins_raw else []
+    SOCKETIO_PING_INTERVAL = int(os.environ.get('SOCKETIO_PING_INTERVAL', '5'))
+    SOCKETIO_PING_TIMEOUT = int(os.environ.get('SOCKETIO_PING_TIMEOUT', '10'))

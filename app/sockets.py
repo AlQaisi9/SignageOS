@@ -4,9 +4,22 @@ from app import socketio, db
 from app.models import Screen
 from datetime import datetime
 
+# Track active socket connections per screen so one tab disconnect does not
+# incorrectly mark a screen offline while another tab is still connected.
+_sid_to_screen = {}
+_screen_to_sids = {}
+
+def _utc_iso(dt):
+    if not dt:
+        return None
+    # `last_seen` is stored as UTC naive in DB; mark it explicitly as UTC for JS parsing.
+    return f"{dt.isoformat()}Z"
+
+
 @socketio.on('connect')
 def handle_connect():
-    print(f"⚡ Client connected: {request.sid}")
+    print(f"Client connected: {request.sid}")
+
 
 @socketio.on('screen_heartbeat')
 def handle_heartbeat(data):
@@ -14,48 +27,109 @@ def handle_heartbeat(data):
     Received every 5 seconds from the Player.
     Updates the database to say 'I am alive'.
     """
-    identifier = data.get('screen_id') # This might be an Int ID (1) OR a Slug ("reception-tv")
-    
-    if identifier:
-        screen = None
-        
-        # 1. Try to find by Integer ID (Legacy)
-        if str(identifier).isdigit():
-            screen = Screen.query.get(int(identifier))
-            
-        # 2. If not found or identifier is text, try to find by Slug (Modern)
-        if not screen:
-            screen = Screen.query.filter_by(slug=str(identifier)).first()
+    identifier = data.get('screen_id')
 
-        if screen:
-            screen.last_seen = datetime.utcnow()
-            screen.status = 'online'
-            
-            # Commit the heartbeat
-            try:
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
-            
-            # Join a room specific to this screen ID (Internal ID)
-            join_room(f"screen_{screen.id}")
-            
-            # Also join room by Slug (for future proofing)
-            join_room(f"screen_{screen.slug}")
-            
-            # If screen belongs to a group, join that group's room
-            if screen.group_id:
-                join_room(f"group_{screen.group_id}")
+    if not identifier:
+        return
+
+    screen = None
+
+    # 1. Try to find by Integer ID (legacy)
+    if str(identifier).isdigit():
+        screen = Screen.query.get(int(identifier))
+
+    # 2. If not found (or identifier is text), try to find by slug
+    if not screen:
+        screen = Screen.query.filter_by(slug=str(identifier)).first()
+
+    if not screen:
+        return
+
+    sid = request.sid
+    prev_screen_id = _sid_to_screen.get(sid)
+    if prev_screen_id and prev_screen_id != screen.id:
+        prev_sids = _screen_to_sids.get(prev_screen_id)
+        if prev_sids:
+            prev_sids.discard(sid)
+            if not prev_sids:
+                _screen_to_sids.pop(prev_screen_id, None)
+
+    _sid_to_screen[sid] = screen.id
+    _screen_to_sids.setdefault(screen.id, set()).add(sid)
+
+    screen.last_seen = datetime.utcnow()
+    screen.status = 'online'
+
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return
+
+    # Push live status updates to dashboard clients.
+    emit(
+        'screen_status_update',
+        {
+            'screen_id': screen.id,
+            'last_seen': _utc_iso(screen.last_seen),
+            'online': True,
+        },
+        broadcast=True,
+    )
+
+    # Join rooms for targeted events.
+    join_room(f"screen_{screen.id}")
+    join_room(f"screen_{screen.slug}")
+    if screen.group_id:
+        join_room(f"group_{screen.group_id}")
+
+
+@socketio.on('disconnect')
+def handle_disconnect():
+    sid = request.sid
+    screen_id = _sid_to_screen.pop(sid, None)
+    if not screen_id:
+        return
+
+    sids = _screen_to_sids.get(screen_id)
+    if sids:
+        sids.discard(sid)
+        if sids:
+            return
+        _screen_to_sids.pop(screen_id, None)
+
+    screen = Screen.query.get(screen_id)
+    if not screen:
+        return
+
+    screen.status = 'offline'
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return
+
+    emit(
+        'screen_status_update',
+        {
+            'screen_id': screen.id,
+            'last_seen': _utc_iso(screen.last_seen),
+            'online': False,
+        },
+        broadcast=True,
+    )
+
 
 @socketio.on('trigger_emergency')
 def handle_emergency(data):
-    """Broadcasts RED ALERT to all connected screens immediately."""
+    """Broadcasts emergency alert to all connected screens immediately."""
     message = data.get('message', 'EMERGENCY ALERT')
-    print(f"🚨 EMERGENCY TRIGGERED: {message}")
+    print(f"EMERGENCY TRIGGERED: {message}")
     emit('emergency_broadcast', {'message': message, 'active': True}, broadcast=True)
+
 
 @socketio.on('clear_emergency')
 def clear_emergency():
     """Returns screens to normal programming."""
-    print("✅ Emergency Cleared")
+    print("Emergency cleared")
     emit('emergency_broadcast', {'active': False}, broadcast=True)

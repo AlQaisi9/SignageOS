@@ -160,6 +160,19 @@ body {
     justify-content: center;
 }
 
+/* Keep stat-card labels inside their own cards at medium widths. */
+.metric-text {
+    min-width: 0;
+}
+.metric-label {
+    display: block;
+    white-space: normal;
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: none;
+    line-height: 1.1;
+}
+
 /* --- 5. Statuses & Badges --- */
 .status-badge {
     width: 10px;

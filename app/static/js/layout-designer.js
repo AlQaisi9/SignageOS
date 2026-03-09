@@ -10,6 +10,12 @@ let activeZoneId = null;
 let dragStart = { x: 0, y: 0 };
 let initialZoneDims = { top: 0, left: 0, width: 0, height: 0 };
 let resizeHandleType = null;
+let _rafHandle = null;
+let hasPointerMutation = false;
+let historyStack = [];
+let redoStack = [];
+let isHistoryApplying = false;
+let historyCommitTimer = null;
 
 // --- HELPER: Normalize Mouse vs Touch Coordinates ---
 function getPointerPos(e) {
@@ -17,6 +23,122 @@ function getPointerPos(e) {
         return { x: e.touches[0].clientX, y: e.touches[0].clientY };
     }
     return { x: e.clientX, y: e.clientY };
+}
+
+function queueRender() {
+    if (_rafHandle) return;
+    _rafHandle = window.requestAnimationFrame(() => {
+        _rafHandle = null;
+        renderCanvas();
+    });
+}
+
+function clamp(value, min, max) {
+    if (Number.isNaN(value)) return min;
+    return Math.min(Math.max(value, min), max);
+}
+
+function normalizeZoneBounds(z) {
+    if (!z) return;
+    z.width = Math.max(5, parseFloat(z.width) || 10);
+    z.height = Math.max(5, parseFloat(z.height) || 10);
+    z.left = parseFloat(z.left) || 0;
+    z.top = parseFloat(z.top) || 0;
+}
+
+function buildHistorySnapshot() {
+    return JSON.stringify({
+        zones: zones,
+        selectedZoneId: selectedZoneId,
+        globalVolume: globalVolume,
+        volumeOverride: volumeOverride,
+        customW: document.getElementById('customW')?.value || '1920',
+        customH: document.getElementById('customH')?.value || '1080'
+    });
+}
+
+function saveHistory(resetRedo = true) {
+    if (isHistoryApplying) return;
+    const snapshot = buildHistorySnapshot();
+    if (historyStack.length && historyStack[historyStack.length - 1] === snapshot) return;
+    historyStack.push(snapshot);
+    if (historyStack.length > 120) historyStack.shift();
+    if (resetRedo) redoStack = [];
+}
+
+function restoreHistorySnapshot(snapshot) {
+    try {
+        const state = JSON.parse(snapshot);
+        isHistoryApplying = true;
+        zones = Array.isArray(state.zones) ? state.zones : [];
+        zones.forEach(normalizeZoneBounds);
+        selectedZoneId = state.selectedZoneId || null;
+        globalVolume = Number.isFinite(parseInt(state.globalVolume, 10)) ? parseInt(state.globalVolume, 10) : 100;
+        volumeOverride = !!state.volumeOverride;
+
+        if (document.getElementById('globalVolume')) document.getElementById('globalVolume').value = globalVolume;
+        if (document.getElementById('globalVolDisplay')) document.getElementById('globalVolDisplay').innerText = `${globalVolume}%`;
+        if (document.getElementById('globalVolOverride')) document.getElementById('globalVolOverride').checked = volumeOverride;
+        updateCanvasSize(state.customW || 1920, state.customH || 1080);
+
+        renderCanvas();
+        renderZoneList();
+        if (selectedZoneId) {
+            const z = zones.find(x => x.id === selectedZoneId);
+            if (z) {
+                document.getElementById('zoneProperties').classList.remove('d-none');
+                document.getElementById('propZoneIdDisplay').innerText = z.id;
+                document.getElementById('propName').value = z.name || z.id;
+                document.getElementById('propPlaylist').value = z.playlist_id || '';
+                document.getElementById('propVolume').value = z.volume ?? 100;
+                document.getElementById('propVolDisplay').innerText = `${z.volume ?? 100}%`;
+                updatePropInputs(z);
+            }
+        } else {
+            document.getElementById('zoneProperties').classList.add('d-none');
+        }
+        toggleZoneVolumeControls();
+    } finally {
+        isHistoryApplying = false;
+    }
+}
+
+function undoLayout() {
+    if (historyStack.length <= 1) return;
+    const current = historyStack.pop();
+    redoStack.push(current);
+    restoreHistorySnapshot(historyStack[historyStack.length - 1]);
+}
+
+function redoLayout() {
+    if (!redoStack.length) return;
+    const next = redoStack.pop();
+    historyStack.push(next);
+    restoreHistorySnapshot(next);
+}
+
+function queueHistoryCommit() {
+    if (historyCommitTimer) clearTimeout(historyCommitTimer);
+    historyCommitTimer = setTimeout(() => saveHistory(), 180);
+}
+
+function openLayoutSettingsPanel() {
+    const panel = document.getElementById('layoutSettingsPanel');
+    if (!panel) return;
+    panel.classList.remove('d-none');
+    panel.classList.add('d-flex');
+}
+
+function closeLayoutSettingsPanel() {
+    const panel = document.getElementById('layoutSettingsPanel');
+    if (!panel) return;
+    panel.classList.add('d-none');
+    panel.classList.remove('d-flex');
+}
+
+function applyLayoutSettingsPanel() {
+    applyCustomResolution();
+    closeLayoutSettingsPanel();
 }
 
 // --- 1. RENDERER ---
@@ -199,11 +321,12 @@ function openManageModal(element) {
         if (rawLayout && rawLayout !== "null" && rawLayout !== "None") {
             zones = (typeof rawLayout === 'object') ? rawLayout : JSON.parse(rawLayout);
         } else zones = [];
-        let mapping = (rawZones && rawZones !== "null") ? JSON.parse(rawZones) : {};
+        let mapping = (rawZones && rawZones !== "null" && rawZones !== "None") ? JSON.parse(rawZones) : {};
         zones.forEach(z => { 
             z.playlist_id = mapping[z.id] || ""; 
             // Ensure zone has volume property (Default 100)
             if (z.volume === undefined) z.volume = 100;
+            normalizeZoneBounds(z);
         });
     } catch (e) { zones = []; }
 
@@ -223,6 +346,10 @@ function openManageModal(element) {
     document.getElementById('zoneProperties').classList.add('d-none');
     
     toggleZoneVolumeControls();
+    historyStack = [];
+    redoStack = [];
+    saveHistory(false);
+    closeLayoutSettingsPanel();
     new bootstrap.Modal(document.getElementById('layoutEditorModal')).show();
 }
 
@@ -252,6 +379,7 @@ function toggleZoneVolumeControls() {
             applyLiveVolume(z.id, specificVol);
         }
     });
+    queueHistoryCommit();
 }
 
 function saveLayout() {
@@ -267,7 +395,10 @@ function saveLayout() {
             volume: z.volume // Save Zone Volume
         }));
         const zoneMap = {};
-        zones.forEach(z => { if(z.playlist_id) zoneMap[z.id] = parseInt(z.playlist_id); });
+        zones.forEach(z => {
+            const parsed = parseInt(z.playlist_id, 10);
+            if (Number.isInteger(parsed)) zoneMap[z.id] = parsed;
+        });
         
         document.getElementById('inputLayoutJson').value = JSON.stringify(layoutConfig);
         document.getElementById('inputZoneMapJson').value = JSON.stringify(zoneMap);
@@ -284,6 +415,7 @@ function startDrag(e, id) {
     if (!id) return;
     selectZone(id); 
     isDragging = true;
+    hasPointerMutation = false;
     activeZoneId = id;
     const z = zones.find(x => x.id === id);
     const pos = getPointerPos(e);
@@ -294,6 +426,7 @@ function startDrag(e, id) {
 function startResize(e, id, type) {
     e.preventDefault(); e.stopPropagation();
     isResizing = true;
+    hasPointerMutation = false;
     resizeHandleType = type;
     activeZoneId = id;
     const z = zones.find(x => x.id === id);
@@ -321,25 +454,57 @@ function handleMove(e) {
         z.left = initialZoneDims.left + deltaX_pct;
         z.top = initialZoneDims.top + deltaY_pct;
     } else if (isResizing) {
-        if (resizeHandleType.includes('e')) z.width = Math.max(5, initialZoneDims.width + deltaX_pct);
+        let nextWidth = z.width;
+        let nextHeight = z.height;
+        let nextLeft = z.left;
+        let nextTop = z.top;
+
+        if (resizeHandleType.includes('e')) nextWidth = Math.max(5, initialZoneDims.width + deltaX_pct);
         if (resizeHandleType.includes('w')) { 
             const newW = Math.max(5, initialZoneDims.width - deltaX_pct);
             const newL = initialZoneDims.left + deltaX_pct;
-            if(newW > 5) { z.width = newW; z.left = newL; }
+            if(newW > 5) { nextWidth = newW; nextLeft = newL; }
         }
-        if (resizeHandleType.includes('s')) z.height = Math.max(5, initialZoneDims.height + deltaY_pct);
+        if (resizeHandleType.includes('s')) nextHeight = Math.max(5, initialZoneDims.height + deltaY_pct);
         if (resizeHandleType.includes('n')) { 
             const newH = Math.max(5, initialZoneDims.height - deltaY_pct);
             const newT = initialZoneDims.top + deltaY_pct;
-            if(newH > 5) { z.height = newH; z.top = newT; }
+            if(newH > 5) { nextHeight = newH; nextTop = newT; }
         }
+
+        if (e.shiftKey) {
+            const ratio = (initialZoneDims.width > 0 && initialZoneDims.height > 0)
+                ? (initialZoneDims.width / initialZoneDims.height)
+                : 1;
+            if (Math.abs(deltaX_pct) >= Math.abs(deltaY_pct)) {
+                nextHeight = Math.max(5, nextWidth / ratio);
+            } else {
+                nextWidth = Math.max(5, nextHeight * ratio);
+            }
+
+            if (resizeHandleType.includes('w')) nextLeft = initialZoneDims.left + (initialZoneDims.width - nextWidth);
+            if (resizeHandleType.includes('n')) nextTop = initialZoneDims.top + (initialZoneDims.height - nextHeight);
+        }
+
+        z.width = nextWidth;
+        z.height = nextHeight;
+        z.left = nextLeft;
+        z.top = nextTop;
     }
+    normalizeZoneBounds(z);
+    hasPointerMutation = true;
     
     if(selectedZoneId === z.id) updatePropInputs(z);
-    renderCanvas();
+    queueRender();
 }
 
-function handleEnd() { isDragging = false; isResizing = false; activeZoneId = null; }
+function handleEnd() {
+    if ((isDragging || isResizing) && hasPointerMutation) saveHistory();
+    isDragging = false;
+    isResizing = false;
+    activeZoneId = null;
+    hasPointerMutation = false;
+}
 
 document.addEventListener('mousemove', handleMove);
 document.addEventListener('touchmove', handleMove, { passive: false });
@@ -353,19 +518,8 @@ function getTargetZoneId(clientX, clientY) {
         .filter(el => el.classList.contains('draggable-zone'));
 
     if (elements.length === 0) return null;
-    if (elements.length === 1) return elements[0].id.replace('visual-', '');
-
-    const topElement = elements[0];
-    const topId = topElement.id.replace('visual-', '');
-
-    // If we clicked the already-selected top element, select the NEXT one in the stack
-    if (selectedZoneId === topId) {
-        const currentIndex = elements.findIndex(el => el.id === `visual-${selectedZoneId}`);
-        const nextIndex = (currentIndex + 1) % elements.length;
-        return elements[nextIndex].id.replace('visual-', '');
-    } else {
-        return topId;
-    }
+    // Always pick the visual top-most zone under cursor while dragging.
+    return elements[0].id.replace('visual-', '');
 }
 
 function selectZone(id) {
@@ -402,19 +556,24 @@ function updateSelectedZoneVisual() {
     z.left = parseFloat(document.getElementById('propLeft').value) || 0;
     z.width = parseFloat(document.getElementById('propWidth').value) || 10;
     z.height = parseFloat(document.getElementById('propHeight').value) || 10;
-    renderCanvas();
+    normalizeZoneBounds(z);
+    updatePropInputs(z);
+    queueRender();
+    queueHistoryCommit();
 }
 
 function updateSelectedZoneName() {
     if (!selectedZoneId) return;
     zones.find(x => x.id === selectedZoneId).name = document.getElementById('propName').value;
     renderZoneList(); renderCanvas();
+    queueHistoryCommit();
 }
 
 function updateSelectedZoneData() {
     if (!selectedZoneId) return;
     zones.find(x => x.id === selectedZoneId).playlist_id = document.getElementById('propPlaylist').value;
-    renderCanvas(); 
+    queueRender(); 
+    queueHistoryCommit();
 }
 
 function addZone() {
@@ -422,6 +581,7 @@ function addZone() {
     const newId = `zone_${uniqueId}`;
     zones.push({ id: newId, name: 'New Zone', top: 10, left: 10, width: 30, height: 30, z: zones.length + 1, playlist_id: "", volume: 100 });
     selectZone(newId);
+    saveHistory();
 }
 
 // --- 5. CLEANUP ---
@@ -437,10 +597,13 @@ if (layoutModalEl) {
         zones = [];
         selectedZoneId = null;
         activeZoneId = null;
+        historyStack = [];
+        redoStack = [];
         
         // Hide properties panel
         document.getElementById('zoneProperties').classList.add('d-none');
         document.getElementById('zoneList').innerHTML = '';
+        closeLayoutSettingsPanel();
     });
 }
 
@@ -459,6 +622,7 @@ function updateGlobalVolDisplay() {
             applyLiveVolume(z.id, globalVolume);
         });
     }
+    queueHistoryCommit();
 }
 
 function updateSelectedZoneVolume() {
@@ -468,6 +632,7 @@ function updateSelectedZoneVolume() {
     z.volume = parseInt(val);
     document.getElementById('propVolDisplay').innerText = val + '%';
     applyLiveVolume(selectedZoneId, z.volume);
+    queueHistoryCommit();
 }
 
 function removeSelectedZone() {
@@ -476,6 +641,7 @@ function removeSelectedZone() {
     selectedZoneId = null;
     document.getElementById('zoneProperties').classList.add('d-none');
     renderCanvas(); renderZoneList();
+    saveHistory();
 }
 
 function renderZoneList() {
@@ -506,18 +672,22 @@ function setCanvasOrientation(mode) {
 
 function applyCustomResolution() { 
     updateCanvasSize(document.getElementById('customW').value, document.getElementById('customH').value); 
+    queueHistoryCommit();
 }
 
 function updateCanvasSize(w, h) {
     const canvas = document.getElementById('canvasContainer');
-    document.getElementById('customW').value = w; 
-    document.getElementById('customH').value = h;
-    if (parseInt(w) > parseInt(h)) {
+    const nextW = parseInt(w, 10);
+    const nextH = parseInt(h, 10);
+    if (!Number.isInteger(nextW) || !Number.isInteger(nextH) || nextW <= 0 || nextH <= 0) return;
+    document.getElementById('customW').value = nextW; 
+    document.getElementById('customH').value = nextH;
+    if (nextW > nextH) {
         canvas.style.width = '100%'; canvas.style.height = 'auto';
     } else {
         canvas.style.width = 'auto'; canvas.style.height = '100%';
     }
-    canvas.style.aspectRatio = `${w}/${h}`;
+    canvas.style.aspectRatio = `${nextW}/${nextH}`;
 }
 
 function alignZone(action) {
@@ -533,6 +703,7 @@ function alignZone(action) {
         case 'fill': z.top=0; z.left=0; z.width=100; z.height=100; break;
     }
     selectZone(z.id); 
+    saveHistory();
 }
 
 function deselectZone(e) {
@@ -541,3 +712,26 @@ function deselectZone(e) {
     document.getElementById('zoneProperties').classList.add('d-none');
     renderCanvas(); renderZoneList();
 }
+
+const _customWInput = document.getElementById('customW');
+const _customHInput = document.getElementById('customH');
+if (_customWInput && _customHInput) {
+    const onCustomResolutionChanged = () => applyCustomResolution();
+    _customWInput.addEventListener('change', onCustomResolutionChanged);
+    _customHInput.addEventListener('change', onCustomResolutionChanged);
+    _customWInput.addEventListener('blur', onCustomResolutionChanged);
+    _customHInput.addEventListener('blur', onCustomResolutionChanged);
+}
+
+document.addEventListener('keydown', (e) => {
+    const target = e.target;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+    }
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const key = (e.key || '').toLowerCase();
+    if (key !== 'z') return;
+    e.preventDefault();
+    if (e.shiftKey) redoLayout();
+    else undoLayout();
+});

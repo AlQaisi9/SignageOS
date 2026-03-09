@@ -1,0 +1,131 @@
+<div class="modal fade" id="globalMediaLibraryModal" tabindex="-1">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-white border-bottom align-items-center">
+                <h5 class="modal-title fw-bold text-dark" id="gmlTitle"><i class="fas fa-images text-primary me-2"></i>Media Library</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+
+            <style>
+                @media (max-width: 768px) {
+                    #globalMediaLibraryModal .search-form {
+                        width: 100% !important;
+                    }
+
+                    #globalMediaLibraryModal .breadcrumb-container {
+                        width: 100%;
+                    }
+
+                    #globalMediaLibraryModal .mobile-stack {
+                        flex-direction: column !important;
+                        align-items: stretch !important;
+                    }
+
+                    #globalMediaLibraryModal .mobile-full-width {
+                        width: 100% !important;
+                    }
+
+                    #globalMediaLibraryModal .mobile-btn-fill {
+                        flex: 1 1 auto;
+                    }
+                }
+            </style>
+
+            <div class="modal-body bg-light p-4 position-relative" style="min-height: 65vh;">
+                <div class="d-flex gap-2 mobile-full-width justify-content-between justify-content-md-end mb-3">
+                    <button id="gmlNewFolderBtn" type="button" class="btn btn-outline-secondary mobile-btn-fill" title="New Folder">
+                        <i class="fas fa-folder-plus"></i>
+                    </button>
+                    <input id="gmlFileInput" type="file" class="d-none">
+                    <button id="gmlUploadBtn" type="button" class="btn btn-primary mobile-btn-fill">
+                        <i class="fas fa-cloud-upload-alt me-2"></i> Add
+                    </button>
+                </div>
+
+                <div class="card border-0 shadow-sm mb-3">
+                    <div class="card-body p-2">
+                        <div class="d-flex mobile-stack flex-row justify-content-between align-items-center gap-3">
+                            <div class="d-flex align-items-center gap-3 flex-grow-1 breadcrumb-container">
+                                <button id="gmlBackBtn" class="btn btn-light btn-sm border shadow-sm d-none flex-shrink-0" type="button">
+                                    <i class="fas fa-level-up-alt"></i>
+                                </button>
+                                <nav aria-label="breadcrumb" class="w-100">
+                                    <ol class="breadcrumb mb-0 flex-nowrap align-items-center">
+                                        <li class="breadcrumb-item">
+                                            <a href="/library" id="gmlHomeBtn" class="text-decoration-none fw-bold text-secondary">
+                                                <i class="fas fa-home"></i>
+                                            </a>
+                                        </li>
+                                        <li id="gmlPathCrumb" class="breadcrumb-item active d-none" aria-current="page">
+                                            <span id="gmlCurrentPath" class="breadcrumb-pill py-1 px-2 shadow-none"></span>
+                                        </li>
+                                    </ol>
+                                </nav>
+                            </div>
+
+                            <div class="d-flex gap-2 align-items-center flex-shrink-0 mobile-full-width justify-content-between justify-content-md-end">
+                                <form class="d-flex search-form flex-grow-1 flex-md-grow-0" onsubmit="return false;">
+                                    <div class="input-group input-group-sm shadow-sm">
+                                    <span class="input-group-text bg-white border-end-0 ps-2"><i class="fas fa-search text-muted small"></i></span>
+                                    <input id="gmlSearchInput" type="text" class="form-control border-start-0" placeholder="Search...">
+                                    </div>
+                                </form>
+                                <div class="btn-group btn-group-sm shadow-sm ms-2" role="group">
+                                    <button id="gmlBtnGrid" type="button" class="btn btn-secondary"><i class="fas fa-th-large"></i></button>
+                                    <button id="gmlBtnList" type="button" class="btn btn-light border"><i class="fas fa-list"></i></button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="gmlLoader" class="position-absolute top-0 start-0 w-100 h-100 d-flex d-none align-items-center justify-content-center" style="background: rgba(248, 249, 250, 0.75); backdrop-filter: blur(1px); z-index: 5;">
+                    <div class="text-center">
+                        <div class="spinner-border text-primary"></div>
+                    </div>
+                </div>
+
+                <div id="gmlEmptyState" class="text-center py-5 d-none">
+                    <div class="empty-state-box text-center p-5" id="gmlEmptyStateBody"></div>
+                </div>
+
+                <div id="gmlFoldersGrid" class="row g-3 mb-3"></div>
+                <div id="gmlMediaGrid" class="row g-3 g-md-4"></div>
+                <div id="gmlMediaList" class="card border-0 shadow-sm d-none">
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width: 80px;">Preview</th>
+                                    <th>Name</th>
+                                    <th class="d-none d-md-table-cell">Uploaded By</th>
+                                    <th class="d-none d-md-table-cell">Date</th>
+                                    <th class="text-end" style="width: 80px;">Select</th>
+                                </tr>
+                            </thead>
+                            <tbody id="gmlMediaListBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="gmlNewFolderModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <form id="gmlNewFolderForm" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">New Folder</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="gmlNewFolderParent" name="parent_id" value="">
+                <input type="text" id="gmlNewFolderInput" name="name" class="form-control" placeholder="Folder Name" required>
+            </div>
+            <div class="modal-footer">
+                <button id="gmlNewFolderSubmit" class="btn btn-primary w-100" type="submit">Create</button>
+            </div>
+        </form>
+    </div>
+</div>

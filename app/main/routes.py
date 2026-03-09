@@ -879,7 +879,7 @@ def library():
         folders = folder_query.filter_by(parent_id=None).order_by(MediaFolder.name.asc()).all()
         parent_id = None
 
-    storage_bytes = sum(m.size for m in media_items)
+    storage_bytes = sum((m.size or 0) for m in media_items)
     storage_mb = round(storage_bytes / (1024 * 1024), 2)
     move_folders = get_authorized_folders().order_by(MediaFolder.name.asc()).all()
     
@@ -928,6 +928,163 @@ def get_root_files():
         
     files = query.with_entities(Media.id, Media.name).all()
     return jsonify([{'id': f.id, 'name': f.name} for f in files])
+
+@main_bp.route('/api/media_library/browser')
+@login_required
+def api_media_library_browser():
+    folder_id = request.args.get('folder_id', type=int)
+    search_query = (request.args.get('q') or '').strip()
+    images_only = request.args.get('images_only') in ['1', 'true', 'True']
+
+    media_query = get_authorized_media()
+    folder_query = get_authorized_folders()
+
+    if images_only:
+        media_query = media_query.filter(Media.file_type == 'image')
+
+    if search_query:
+        media_query = media_query.filter(
+            db.or_(
+                Media.name.ilike(f'%{search_query}%'),
+                Media.filename.ilike(f'%{search_query}%')
+            )
+        )
+        if folder_id:
+            media_query = media_query.filter(Media.folder_id.in_(get_folder_tree_ids(folder_id)))
+        folders = []
+        current_folder = MediaFolder.query.get(folder_id) if folder_id else None
+    elif folder_id:
+        current_folder = folder_query.filter_by(id=folder_id).first_or_404()
+        media_query = media_query.filter(Media.folder_id == folder_id)
+        folders = folder_query.filter_by(parent_id=folder_id).order_by(MediaFolder.name.asc()).all()
+    else:
+        current_folder = None
+        media_query = media_query.filter(Media.folder_id == None)
+        folders = folder_query.filter_by(parent_id=None).order_by(MediaFolder.name.asc()).all()
+
+    media_items = media_query.order_by(Media.created_at.desc()).all()
+
+    return jsonify({
+        'status': 'success',
+        'parent_id': current_folder.parent_id if current_folder else None,
+        'current_folder_name': current_folder.name if current_folder else 'Root',
+        'folders': [{'id': f.id, 'name': f.name} for f in folders],
+        'media': [{
+            'id': m.id,
+            'name': m.name,
+            'type': m.file_type,
+            'url': f"{Config.R2_PUBLIC_DOMAIN}/{m.filename}" if not m.filename.startswith('http') else m.filename,
+            'date': m.created_at.strftime('%Y-%m-%d'),
+            'user': m.uploader.username if m.uploader else 'System'
+        } for m in media_items]
+    })
+
+@main_bp.route('/api/media_library/upload', methods=['POST'])
+@login_required
+def api_media_library_upload():
+    folder_id = request.form.get('folder_id', type=int)
+    images_only = request.form.get('images_only') in ['1', 'true', 'True']
+    file_obj = request.files.get('file')
+
+    if not file_obj:
+        return jsonify({'status': 'error', 'message': 'No file provided'}), 400
+
+    if folder_id:
+        get_authorized_folders().filter_by(id=folder_id).first_or_404()
+
+    file_type = get_file_type(file_obj.filename or '')
+    if file_type == 'unknown':
+        return jsonify({'status': 'error', 'message': 'Unsupported file format'}), 400
+    if images_only and file_type != 'image':
+        return jsonify({'status': 'error', 'message': 'Only image files are allowed here'}), 400
+
+    temp_dir = os.path.join(current_app.config['BASE_DIR'], 'temp_processing')
+    os.makedirs(temp_dir, exist_ok=True)
+
+    ext = os.path.splitext(file_obj.filename)[1].lower()
+    unique_name = f"{uuid.uuid4().hex}{ext}"
+    safe_name = secure_filename_arabic(file_obj.filename or 'file')
+    temp_path = os.path.join(temp_dir, unique_name)
+
+    try:
+        file_obj.save(temp_path)
+        file_size = os.path.getsize(temp_path)
+        with open(temp_path, 'rb') as f:
+            public_url = upload_file_to_r2(f, unique_name, content_type=file_obj.content_type)
+
+        if not public_url:
+            return jsonify({'status': 'error', 'message': 'Failed to upload to storage'}), 500
+
+        new_media = Media(
+            filename=unique_name,
+            name=safe_name,
+            file_type=file_type,
+            folder_id=folder_id,
+            uploaded_by=current_user.id,
+            status='approved',
+            size=file_size
+        )
+        db.session.add(new_media)
+        db.session.commit()
+        audit_action('media.upload.modal', details={'media_id': new_media.id, 'folder_id': folder_id, 'file_type': file_type})
+
+        return jsonify({
+            'status': 'success',
+            'media': {
+                'id': new_media.id,
+                'name': new_media.name,
+                'type': new_media.file_type,
+                'url': public_url,
+                'date': new_media.created_at.strftime('%Y-%m-%d'),
+                'user': current_user.username
+            }
+        })
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+@main_bp.route('/api/media_library/folders', methods=['POST'])
+@login_required
+def api_media_library_create_folder():
+    parent_id = request.form.get('parent_id', type=int)
+    raw_name = (request.form.get('name') or '').strip()
+    if not raw_name:
+        return jsonify({'status': 'error', 'message': 'Folder name is required'}), 400
+
+    parent_folder = None
+    if parent_id:
+        parent_folder = get_authorized_folders().filter_by(id=parent_id).first_or_404()
+
+    base_name = secure_filename_arabic(raw_name)
+    if not base_name:
+        return jsonify({'status': 'error', 'message': 'Invalid folder name'}), 400
+
+    final_name = base_name
+    counter = 1
+    while MediaFolder.query.filter_by(parent_id=parent_id, name=final_name).first():
+        final_name = f"{base_name}_{counter}"
+        counter += 1
+
+    dept_id = None
+    if parent_folder:
+        dept_id = parent_folder.department_id
+    elif current_user.role != 'super_admin':
+        dept_id = current_user.department_id
+
+    new_folder = MediaFolder(
+        name=final_name,
+        parent_id=parent_id,
+        created_by=current_user.id,
+        department_id=dept_id
+    )
+    db.session.add(new_folder)
+    db.session.commit()
+    audit_action('media.folder.create.modal', details={'folder_id': new_folder.id, 'name': final_name, 'parent_id': parent_id})
+
+    return jsonify({'status': 'success', 'folder': {'id': new_folder.id, 'name': new_folder.name}})
 
 @main_bp.route('/folders/rename/<int:id>', methods=['POST'])
 @login_required
@@ -1435,6 +1592,44 @@ def groups_view():
         playlists=playlists,
         group_moderation=group_moderation
     )
+
+@main_bp.route('/api/screens/status')
+@login_required
+def api_screens_status():
+    ids_raw = (request.args.get('ids') or '').strip()
+    requested_ids = []
+    if ids_raw:
+        for token in ids_raw.split(','):
+            parsed = _safe_int(token.strip())
+            if parsed:
+                requested_ids.append(parsed)
+
+    query = get_authorized_query(Screen)
+    if requested_ids:
+        query = query.filter(Screen.id.in_(requested_ids))
+
+    rows = query.with_entities(Screen.id, Screen.last_seen).all()
+    now = datetime.utcnow()
+
+    statuses = {}
+    online_count = 0
+    for sid, last_seen in rows:
+        is_online = bool(last_seen and (now - last_seen).total_seconds() < 60)
+        if is_online:
+            online_count += 1
+        statuses[str(sid)] = {
+            'online': is_online,
+            'last_seen': f"{last_seen.isoformat()}Z" if last_seen else None
+        }
+
+    total = len(rows)
+    return jsonify({
+        'statuses': statuses,
+        'counts': {
+            'online': online_count,
+            'offline': max(total - online_count, 0)
+        }
+    })
 
 @main_bp.route('/add_screen', methods=['POST'])
 @login_required
@@ -2098,6 +2293,14 @@ def save_template_api(id):
             template.layout_json = data['layout_json']
             if 'name' in data: 
                 template.name = data['name']
+            if 'width' in data:
+                width_val = int(data['width']) if str(data['width']).isdigit() else None
+                if width_val and width_val >= 320:
+                    template.width = width_val
+            if 'height' in data:
+                height_val = int(data['height']) if str(data['height']).isdigit() else None
+                if height_val and height_val >= 320:
+                    template.height = height_val
                 
             db.session.commit()
             audit_action('template.save', details={'template_id': template.id, 'name': template.name})
@@ -3170,6 +3373,105 @@ def api_playlist_preview(playlist_id):
         'zones': {
             'zone_1': build_content(playlist)
         },
+        'global_volume': global_volume,
+        'volume_override': volume_override,
+        'ticker': {
+            'message': ticker.message if ticker else "",
+            'active': ticker.is_active if ticker else False
+        }
+    })
+
+@main_bp.route('/group/preview/<int:id>')
+@login_required
+def preview_group(id):
+    get_authorized_query(ScreenGroup).filter_by(id=id).first_or_404()
+    api_url = url_for('main.api_group_preview', group_id=id)
+    return render_template('player.html', screen_id=f'group-{id}', api_url=api_url, preview_mode=True)
+
+@main_bp.route('/api/group/preview/<int:group_id>')
+@login_required
+def api_group_preview(group_id):
+    group = get_authorized_query(ScreenGroup).filter_by(id=group_id).first_or_404()
+
+    # Optional query-param override (useful if launched from a layout editor later)
+    try:
+        global_volume = int(request.args.get('volume', group.volume if group.volume is not None else 100))
+    except (TypeError, ValueError):
+        global_volume = group.volume if group.volume is not None else 100
+    volume_override = bool(group.volume_override)
+
+    def get_content(pl_id):
+        if not pl_id:
+            return []
+        try:
+            pl_id = int(pl_id)
+        except (ValueError, TypeError):
+            return []
+
+        pl = Playlist.query.get(pl_id)
+        if not pl or is_entity_pending('playlist', pl.id):
+            return []
+
+        result = []
+        for item in sorted(pl.items, key=lambda x: x.item_order):
+            data = {
+                'id': item.id,
+                'type': 'unknown',
+                'url': '',
+                'duration': item.duration * 1000,
+                'filename': '',
+                'start_date': item.start_date.isoformat() if item.start_date else None,
+                'end_date': item.end_date.isoformat() if item.end_date else None,
+                'start_time': item.start_time.strftime('%H:%M') if item.start_time else None,
+                'end_time': item.end_time.strftime('%H:%M') if item.end_time else None,
+                'days': item.days_of_week
+            }
+
+            if item.media:
+                template_id = extract_template_id_from_media_name(item.media.name)
+                if template_id:
+                    template_obj = Template.query.get(template_id)
+                    if template_obj and not is_entity_pending('template', template_obj.id):
+                        rev = template_layout_revision(template_obj.layout_json)
+                        data['type'] = 'web'
+                        data['filename'] = f"Template: {template_obj.name}"
+                        data['url'] = url_for('main.render_template_public', id=template_obj.id, rev=rev, _external=True)
+                    else:
+                        continue
+                else:
+                    data['type'] = item.media.file_type
+                    data['filename'] = item.media.filename
+                    if item.media.file_type == 'qr':
+                        data['url'] = f"https://api.qrserver.com/v1/create-qr-code/?size=1000x1000&data={quote_plus(item.media.filename)}"
+                    elif item.media.filename.startswith('http') or item.media.file_type in ['web', 'youtube']:
+                        data['url'] = item.media.filename
+                    else:
+                        data['url'] = f"{Config.R2_PUBLIC_DOMAIN}/{item.media.filename}"
+            elif item.survey:
+                if is_entity_pending('survey', item.survey.id):
+                    continue
+                data['type'] = 'web'
+                data['url'] = url_for('main.public_survey', id=item.survey.id, _external=True)
+                data['filename'] = f"Survey: {item.survey.title}"
+
+            result.append(data)
+        return result
+
+    layout_cfg = group.layout_config or [{"id": "zone_1", "top": 0, "left": 0, "width": 100, "height": 100, "z": 1}]
+    mapping = group.zone_map or {}
+    zones_payload = {}
+    for zone in layout_cfg:
+        z_id = zone['id']
+        pl_id = mapping.get(z_id)
+        if not pl_id and z_id == "zone_1":
+            pl_id = group.playlist_id
+        zones_payload[z_id] = get_content(pl_id)
+
+    ticker = Ticker.query.get(1)
+    return jsonify({
+        'screen': f"Group Preview: {group.name}",
+        'layout_config': layout_cfg,
+        'zones': zones_payload,
         'global_volume': global_volume,
         'volume_override': volume_override,
         'ticker': {

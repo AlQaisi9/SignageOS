@@ -18,6 +18,62 @@
         </a>
     </div>
 
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-4">
+            <div class="card border-0 shadow-sm border-start border-4 border-primary h-100">
+                <div class="card-body py-3">
+                    <div class="d-flex flex-column flex-lg-row align-items-center text-center text-md-start">
+                        <div class="flex-shrink-0 me-lg-3 mb-2 mb-lg-0">
+                            <div class="bg-primary bg-opacity-10 rounded-circle p-3 text-primary">
+                                <i class="fas fa-poll fa-lg"></i>
+                            </div>
+                        </div>
+                        <div class="metric-text">
+                            <div class="fs-4 fw-bold text-dark">{{ surveys_total if surveys_total is defined else surveys|length }}</div>
+                            <div class="text-muted small fw-bold metric-label" style="font-size: 0.65rem;">TOTAL SURVEYS</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4">
+            <div class="card border-0 shadow-sm border-start border-4 border-success h-100">
+                <div class="card-body py-3">
+                    <div class="d-flex flex-column flex-lg-row align-items-center text-center text-md-start">
+                        <div class="flex-shrink-0 me-lg-3 mb-2 mb-lg-0">
+                            <div class="bg-success bg-opacity-10 rounded-circle p-3 text-success">
+                                <i class="fas fa-check-circle fa-lg"></i>
+                            </div>
+                        </div>
+                        <div class="metric-text">
+                            <div class="fs-4 fw-bold text-dark">{{ surveys|selectattr('active', 'equalto', True)|list|length }}</div>
+                            <div class="text-muted small fw-bold metric-label" style="font-size: 0.65rem;">ACTIVE SURVEYS</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4">
+            <div class="card border-0 shadow-sm border-start border-4 border-info h-100">
+                <div class="card-body py-3">
+                    <div class="d-flex flex-column flex-lg-row align-items-center text-center text-md-start">
+                        <div class="flex-shrink-0 me-lg-3 mb-2 mb-lg-0">
+                            <div class="bg-info bg-opacity-10 rounded-circle p-3 text-info">
+                                <i class="fas fa-inbox fa-lg"></i>
+                            </div>
+                        </div>
+                        <div class="metric-text">
+                            {% set ns = namespace(count=0) %}
+                            {% for s in surveys %}{% set ns.count = ns.count + s.responses|length %}{% endfor %}
+                            <div class="fs-4 fw-bold text-dark">{{ ns.count }}</div>
+                            <div class="text-muted small fw-bold metric-label" style="font-size: 0.65rem;">TOTAL RESPONSES</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="card border-0 shadow-sm mb-4">
         <div class="card-body p-2 d-flex flex-column flex-md-row justify-content-between align-items-center gap-2">
             <form method="GET" action="{{ url_for('main.surveys_view') }}" class="input-group input-group-sm search-container">

@@ -20,19 +20,24 @@ let vectorMode = 'select';
 let drawingNodes = [];     
 let activeDrawPath = null;
 let activePreviewPath = null;
+let activeDrawAnchors = [];
 let snapIndicator = null;
 let isDraggingHandle = false;
+let isClosingPathDrag = false;
 let vectorHandles = [];    
+let activeVectorEditObject = null;
 
 // Image / Modal Engine State
 let modalCurrentFolderId = null;
 let modalParentFolderId = null;
 let modalViewMode = 'grid';
+let modalUploadFiles = null;
 let isReplacingImage = false; 
 let isDraggingMask = false; // Tracks true mouse delta for masked items
 let layerSearchTerm = '';
 let validationIssuesCache = [];
 let pendingSaveAction = null;
+const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
 
 document.addEventListener("DOMContentLoaded", () => {
     initUI();
@@ -49,6 +54,33 @@ document.addEventListener("DOMContentLoaded", () => {
     
     setupKeyboardShortcuts();
     setupPanning();
+    setupModalUploadDropZone();
+    syncCanvasSettingsInputs();
+
+    document.getElementById('canvasSettingsModal')?.addEventListener('show.bs.modal', syncCanvasSettingsInputs);
+    document.getElementById('canvasSettingsForm')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const nameInput = document.getElementById('templateNameInput');
+        const nameDisplay = document.getElementById('templateNameDisplay');
+        const nextName = (nameInput?.value || '').trim();
+        if (!nextName) {
+            alert('Template name is required.');
+            nameInput?.focus();
+            return;
+        }
+        const ok = applyCanvasResize(
+            document.getElementById('canvasWidthInput')?.value,
+            document.getElementById('canvasHeightInput')?.value
+        );
+        if (!ok) return;
+        if (nameDisplay) {
+            nameDisplay.textContent = nextName;
+            nameDisplay.title = nextName;
+        }
+        markUnsaved();
+        const modal = bootstrap.Modal.getInstance(document.getElementById('canvasSettingsModal'));
+        if (modal) modal.hide();
+    });
 
     // Prevent accidental exit if changes aren't saved
     window.addEventListener('beforeunload', (e) => {
@@ -61,6 +93,45 @@ document.addEventListener("DOMContentLoaded", () => {
 
 function markUnsaved() {
     hasUnsavedChanges = true;
+}
+
+function syncCanvasSettingsInputs() {
+    const widthInput = document.getElementById('canvasWidthInput');
+    const heightInput = document.getElementById('canvasHeightInput');
+    const nameInput = document.getElementById('templateNameInput');
+    const nameDisplay = document.getElementById('templateNameDisplay');
+    if (widthInput) widthInput.value = String(Math.round(TEMPLATE_WIDTH));
+    if (heightInput) heightInput.value = String(Math.round(TEMPLATE_HEIGHT));
+    if (nameInput && nameDisplay) nameInput.value = (nameDisplay.textContent || '').trim();
+}
+
+function applyCanvasResize(newWidth, newHeight) {
+    const width = parseInt(newWidth, 10);
+    const height = parseInt(newHeight, 10);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 320 || height < 320) {
+        alert('Please enter valid canvas size (minimum 320x320).');
+        return false;
+    }
+
+    TEMPLATE_WIDTH = width;
+    TEMPLATE_HEIGHT = height;
+    canvas.setDimensions({
+        width: TEMPLATE_WIDTH * zoomLevel,
+        height: TEMPLATE_HEIGHT * zoomLevel
+    });
+    canvas.requestRenderAll();
+    markUnsaved();
+    return true;
+}
+
+function applyVectorDefaultsAll() {
+    if (!canvas) return;
+    canvas.getObjects().forEach((obj) => {
+        if (obj && obj.isCustomVector) {
+            obj.strokeUniform = true;
+            obj.objectCaching = false;
+        }
+    });
 }
 
 function initUI() {
@@ -91,11 +162,13 @@ function initCanvas() {
 
         if (INITIAL_DATA && INITIAL_DATA.objects) {
             canvas.loadFromJSON(INITIAL_DATA, () => {
+                applyVectorDefaultsAll();
                 canvas.renderAll();
                 saveHistory(true); // pass true to skip flagging unsaved on initial load
                 renderLayersPanel();
             });
         } else {
+            applyVectorDefaultsAll();
             saveHistory(true);
         }
 
@@ -233,7 +306,9 @@ function renderLayersPanel() {
             [...objects].reverse().forEach((obj, revIdx) => {
                 const actualIdx = objects.length - 1 - revIdx;
                 const li = document.createElement('li');
-                const isActive = canvas.getActiveObject() === obj;
+                const activeObj = canvas.getActiveObject();
+                const isHandleEditingThis = !!(activeObj && activeObj.isVectorHandle && activeVectorEditObject === obj);
+                const isActive = activeObj === obj || isHandleEditingThis;
                 const meta = getLayerMeta(obj);
                 if (layerSearchTerm && !meta.name.toLowerCase().includes(layerSearchTerm)) return;
 
@@ -247,6 +322,7 @@ function renderLayersPanel() {
                         <i class="fas ${meta.icon} me-2 ${isActive ? 'text-primary' : 'text-muted'}"></i> ${meta.name}
                     </div>
                     <div class="btn-group btn-group-sm ms-2 flex-shrink-0">
+                        <button class="btn btn-sm btn-light border-0 py-0 px-1 text-danger" onclick="deleteLayerByIndex(${actualIdx})" title="Delete Layer"><i class="fas fa-trash-alt"></i></button>
                         <button class="btn btn-sm btn-light border-0 py-0 px-1" onclick="toggleLayerLock(${actualIdx})" title="Lock/Unlock"><i class="fas ${lockIcon}"></i></button>
                         <button class="btn btn-sm btn-light border-0 py-0 px-1" onclick="toggleLayerVisibility(${actualIdx})" title="Show/Hide"><i class="fas ${visIcon}"></i></button>
                         <button class="btn btn-sm btn-light border-0 py-0 px-1" onclick="moveLayerStack(${actualIdx}, 1)" title="Bring Forward"><i class="fas fa-chevron-up"></i></button>
@@ -314,6 +390,18 @@ function toggleLayerLock(idx) {
     obj.lockScalingY = lock;
     obj.lockRotation = lock;
     if (lock && canvas.getActiveObject() === obj) canvas.discardActiveObject();
+    canvas.requestRenderAll();
+    saveHistory();
+    renderLayersPanel();
+}
+
+function deleteLayerByIndex(idx) {
+    const objs = canvas.getObjects().filter(o => !o.isTempLine && !o.isVectorHandle);
+    const obj = objs[idx];
+    if (!obj) return;
+    if (canvas.getActiveObject() === obj) canvas.discardActiveObject();
+    canvas.remove(obj);
+    clearVectorHandles();
     canvas.requestRenderAll();
     saveHistory();
     renderLayersPanel();
@@ -447,6 +535,8 @@ async function browseModalFolder(folderId, query = '') {
     
     document.getElementById('modalFoldersGrid').innerHTML = '';
     document.getElementById('modalMediaGrid').innerHTML = '';
+    const emptyState = document.getElementById('modalEmptyState');
+    if (emptyState) emptyState.classList.add('d-none');
     const listBody = document.getElementById('modalMediaListBody');
     if (listBody) listBody.innerHTML = '';
 
@@ -479,8 +569,10 @@ async function browseModalFolder(folderId, query = '') {
 function renderModalGrid(folders, images) {
     const folderGrid = document.getElementById('modalFoldersGrid');
     const mediaGrid = document.getElementById('modalMediaGrid');
+    const emptyState = document.getElementById('modalEmptyState');
     
     folderGrid.innerHTML = ''; mediaGrid.innerHTML = '';
+    if (emptyState) emptyState.classList.toggle('d-none', (folders.length + images.length) > 0);
     
     folders.forEach(f => {
         const col = document.createElement('div');
@@ -509,6 +601,7 @@ function renderModalGrid(folders, images) {
 
 function renderModalList(folders, images) {
     const tbody = document.getElementById('modalMediaListBody');
+    const emptyState = document.getElementById('modalEmptyState');
     let html = '';
     folders.forEach(f => {
         html += `<tr class="cursor-pointer" onclick="browseModalFolder(${f.id})">
@@ -523,28 +616,86 @@ function renderModalList(folders, images) {
             <td class="text-end text-muted small">${img.date || '-'}</td></tr>`;
     });
     tbody.innerHTML = html;
+    if (emptyState) emptyState.classList.toggle('d-none', (folders.length + images.length) > 0);
 }
 
 function goBackModal() { browseModalFolder(modalParentFolderId); }
 
 function openMediaLibrary() { 
-    if(!isReplacingImage) document.getElementById('mediaLibraryModalTitle').innerHTML = '<i class="fas fa-images text-primary me-2"></i>Library';
-    new bootstrap.Modal(document.getElementById('mediaLibraryModal')).show(); 
-    browseModalFolder(null); 
+    if (!window.globalMediaLibrary || typeof window.globalMediaLibrary.open !== 'function') {
+        alert('Media Library is not available.');
+        return;
+    }
+    const title = isReplacingImage ? 'Replace Image' : 'Library';
+    window.globalMediaLibrary.open({
+        title: title,
+        imagesOnly: true,
+        allowUpload: true,
+        allowCreateFolder: true,
+        accept: '.png,.jpg,.jpeg,.gif,.webp'
+    }).then((selected) => {
+        if (selected && selected.url) {
+            addImage(selected.url);
+            return;
+        }
+        isReplacingImage = false;
+    });
 }
 
-function handleFileSelect(input) {
+function handleFileSelect(input, files = null) {
     const counter = document.getElementById('fileCount');
-    if (!input.files || input.files.length === 0) return counter.innerText = 0;
-    counter.innerText = input.files.length;
+    const selectedFiles = files || input.files;
+    modalUploadFiles = (selectedFiles && selectedFiles.length) ? selectedFiles : null;
+    const hasFiles = !!modalUploadFiles;
+    counter.innerText = hasFiles ? modalUploadFiles.length : 0;
+
+    const dropArea = document.getElementById('dropArea');
+    if (!dropArea) return;
+    const message = dropArea.querySelector('.dz-message');
+    const preview = dropArea.querySelector('.dz-preview');
+    if (message) message.classList.toggle('d-none', hasFiles);
+    if (preview) preview.classList.toggle('d-none', !hasFiles);
+}
+
+function setupModalUploadDropZone() {
+    const dropArea = document.getElementById('dropArea');
+    const input = document.getElementById('modalFileInput');
+    if (!dropArea || !input) return;
+
+    ['dragenter', 'dragover'].forEach((evt) => {
+        dropArea.addEventListener(evt, (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropArea.classList.add('dragover');
+        });
+    });
+
+    ['dragleave', 'drop'].forEach((evt) => {
+        dropArea.addEventListener(evt, (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropArea.classList.remove('dragover');
+        });
+    });
+
+    dropArea.addEventListener('drop', (e) => {
+        if (!e.dataTransfer || !e.dataTransfer.files) return;
+        modalUploadFiles = e.dataTransfer.files;
+        try { input.files = e.dataTransfer.files; } catch (err) {}
+        handleFileSelect(input, modalUploadFiles);
+    });
 }
 
 async function handleModalAsyncUpload(input) {
-    if (!input.files || !input.files.length) return;
+    const selectedFiles = (input.files && input.files.length) ? input.files : modalUploadFiles;
+    if (!selectedFiles || !selectedFiles.length) return;
     try {
-        const file = input.files[0];
+        const file = selectedFiles[0];
         const formData = new FormData();
         formData.append('file', file);
+        if (csrfToken) {
+            formData.append('_csrf_token', csrfToken);
+        }
 
         const progress = document.getElementById('uploadProgressContainer');
         const bar = document.getElementById('uploadProgressBar');
@@ -554,6 +705,10 @@ async function handleModalAsyncUpload(input) {
 
         const xhr = new XMLHttpRequest();
         xhr.open('POST', `/api/templates/${TEMPLATE_ID}/upload_async`);
+        xhr.timeout = 120000;
+        if (csrfToken) {
+            xhr.setRequestHeader('X-CSRFToken', csrfToken);
+        }
         xhr.upload.onprogress = (e) => {
             if (e.lengthComputable) {
                 const p = Math.round((e.loaded / e.total) * 100);
@@ -561,12 +716,36 @@ async function handleModalAsyncUpload(input) {
             }
         };
         xhr.onload = () => {
-            const res = JSON.parse(xhr.responseText);
             progress.classList.add('d-none');
-            if (res.status === 'success') {
-                addImage(res.url); input.value = null; document.getElementById('fileCount').innerText = '0';
+            let res = null;
+            try {
+                res = JSON.parse(xhr.responseText || '{}');
+            } catch (err) {
+                res = { status: 'error', message: `Unexpected server response (${xhr.status})` };
+            }
+
+            if (xhr.status >= 200 && xhr.status < 300 && res.status === 'success') {
+                addImage(res.url);
+                input.value = null;
+                modalUploadFiles = null;
+                document.getElementById('fileCount').innerText = '0';
+                const dropArea = document.getElementById('dropArea');
+                const message = dropArea ? dropArea.querySelector('.dz-message') : null;
+                const preview = dropArea ? dropArea.querySelector('.dz-preview') : null;
+                if (message) message.classList.remove('d-none');
+                if (preview) preview.classList.add('d-none');
                 document.querySelector('[data-bs-target="#tabBrowse"]').click();
-            } else alert("Upload failed: " + res.message);
+            } else {
+                alert("Upload failed: " + (res.message || `HTTP ${xhr.status}`));
+            }
+        };
+        xhr.onerror = () => {
+            progress.classList.add('d-none');
+            alert('Upload failed: network error.');
+        };
+        xhr.ontimeout = () => {
+            progress.classList.add('d-none');
+            alert('Upload failed: request timed out.');
         };
         xhr.send(formData);
     } catch (error) {}
@@ -581,15 +760,17 @@ function triggerReplaceImage() {
     if (!obj || obj.type !== 'image') return;
     
     isReplacingImage = true;
-    document.getElementById('mediaLibraryModalTitle').innerHTML = '<i class="fas fa-exchange-alt text-primary me-2"></i>Replace Image';
     openMediaLibrary();
 }
 
 function addImage(url) {
     if (!url) return;
     try {
-        const modal = bootstrap.Modal.getInstance(document.getElementById('mediaLibraryModal'));
-        if (modal) modal.hide();
+        const modalEl = document.getElementById('mediaLibraryModal');
+        if (modalEl) {
+            const modal = bootstrap.Modal.getInstance(modalEl);
+            if (modal) modal.hide();
+        }
         const safeUrl = url.includes('?') ? url : `${url}?cb=${Date.now()}`;
         
         fabric.Image.fromURL(safeUrl, (img) => {
@@ -1024,7 +1205,10 @@ function fitCanvasToScreen() {
 // ==========================================
 
 function setVectorMode(mode) {
-    if (vectorMode === 'pen' && mode !== 'pen' && drawingNodes.length > 0) finishPenPath();
+    if (vectorMode === 'pen' && mode !== 'pen' && drawingNodes.length > 0) {
+        finishPenPath(false, mode);
+        return;
+    }
     vectorMode = mode;
     
     const btnSelect = document.getElementById('btnSelectTool');
@@ -1034,11 +1218,32 @@ function setVectorMode(mode) {
     if (mainPenBtn) mainPenBtn.classList.toggle('active', ['pen', 'direct', 'add', 'delete'].includes(mode));
     
     canvas.selection = (mode === 'select');
-    const isInteractive = ['select', 'direct', 'add', 'delete'].includes(mode);
-    
     canvas.getObjects().forEach(obj => {
-        obj.evented = isInteractive;
-        obj.selectable = (mode === 'select');
+        if (mode === 'select') {
+            obj.evented = true;
+            obj.selectable = true;
+            if (obj.isCustomVector) {
+                obj.strokeUniform = true;
+                obj.lockMovementX = false;
+                obj.lockMovementY = false;
+                obj.lockScalingX = false;
+                obj.lockScalingY = false;
+                obj.lockRotation = false;
+                obj.hasControls = true;
+            }
+            return;
+        }
+
+        if (mode === 'pen') {
+            obj.evented = false;
+            obj.selectable = false;
+            return;
+        }
+
+        // In vector edit modes, only custom vectors should be selectable.
+        const isVector = !!obj.isCustomVector;
+        obj.evented = isVector;
+        obj.selectable = isVector;
     });
 
     const obj = canvas.getActiveObject();
@@ -1063,20 +1268,47 @@ function setVectorMode(mode) {
     canvas.requestRenderAll();
 }
 
-function renderDrawnPath(previewCursor = null) {
+function renderDrawnPath(previewCursor = null, closePreviewHandle = null) {
     if (drawingNodes.length === 0) return;
     let pathStr = `M ${drawingNodes[0].x} ${drawingNodes[0].y} `;
     for (let i = 1; i < drawingNodes.length; i++) {
         let prev = drawingNodes[i-1]; let curr = drawingNodes[i];
         pathStr += `C ${prev.h2.x} ${prev.h2.y}, ${curr.h1.x} ${curr.h1.y}, ${curr.x} ${curr.y} `;
     }
+    if (closePreviewHandle && drawingNodes.length > 1) {
+        const prev = drawingNodes[drawingNodes.length - 1];
+        const curr = drawingNodes[0];
+        pathStr += `C ${prev.h2.x} ${prev.h2.y}, ${closePreviewHandle.x} ${closePreviewHandle.y}, ${curr.x} ${curr.y} `;
+    }
     if (previewCursor) {
         let last = drawingNodes[drawingNodes.length - 1];
         pathStr += `C ${last.h2.x} ${last.h2.y}, ${previewCursor.x} ${previewCursor.y}, ${previewCursor.x} ${previewCursor.y} `;
     }
     if (activeDrawPath) canvas.remove(activeDrawPath);
-    activeDrawPath = new fabric.Path(pathStr, { fill: 'transparent', stroke: '#0d6efd', strokeWidth: 2, selectable: false, evented: false, isTempLine: true });
-    canvas.add(activeDrawPath); canvas.requestRenderAll();
+    clearActiveDrawAnchors();
+    activeDrawPath = new fabric.Path(pathStr, { fill: 'transparent', stroke: '#0d6efd', strokeWidth: 2, selectable: false, evented: false, isTempLine: true, excludeFromExport: true });
+    canvas.add(activeDrawPath);
+
+    drawingNodes.forEach((node, idx) => {
+        const marker = new fabric.Circle({
+            left: node.x,
+            top: node.y,
+            radius: idx === 0 ? 5 : 4,
+            fill: '#ffffff',
+            stroke: '#0d6efd',
+            strokeWidth: 2,
+            originX: 'center',
+            originY: 'center',
+            selectable: false,
+            evented: false,
+            isTempLine: true,
+            excludeFromExport: true
+        });
+        activeDrawAnchors.push(marker);
+        canvas.add(marker);
+    });
+
+    canvas.requestRenderAll();
 }
 
 function checkSnap(ptr) {
@@ -1090,7 +1322,11 @@ function handleMouseDown(opt) {
 
     const ptr = canvas.getPointer(opt.e);
     if (vectorMode === 'pen') {
-        if (checkSnap(ptr)) return finishPenPath(true);
+        if (checkSnap(ptr) && drawingNodes.length > 1) {
+            isDraggingHandle = true;
+            isClosingPathDrag = true;
+            return;
+        }
         const node = { x: ptr.x, y: ptr.y, h1: {x: ptr.x, y: ptr.y}, h2: {x: ptr.x, y: ptr.y} };
         drawingNodes.push(node); isDraggingHandle = true; renderDrawnPath();
     } else if (vectorMode === 'add') {
@@ -1098,9 +1334,11 @@ function handleMouseDown(opt) {
         if(obj && obj.isCustomVector) {
             const invMatrix = fabric.util.invertTransform(obj.calcTransformMatrix());
             const localPtr = fabric.util.transformPoint({x: ptr.x, y: ptr.y}, invMatrix);
-            const nodeX = localPtr.x + obj.pathOffset.x; const nodeY = localPtr.y + obj.pathOffset.y;
-            obj.customNodes.push({ x: nodeX, y: nodeY, h1: {x: nodeX, y: nodeY}, h2: {x: nodeX, y: nodeY} });
-            rebuildPathFromNodes(obj); spawnVectorHandles(obj); saveHistory();
+            const point = { x: localPtr.x + obj.pathOffset.x, y: localPtr.y + obj.pathOffset.y };
+            insertAnchorOnNearestSegment(obj, point);
+            rebuildPathFromNodes(obj);
+            spawnVectorHandles(obj);
+            saveHistory();
         }
     }
 }
@@ -1111,12 +1349,22 @@ function handleMouseMove(opt) {
     if (vectorMode === 'pen') {
         if (isDraggingHandle && drawingNodes.length > 0) {
             let curr = drawingNodes[drawingNodes.length - 1];
-            curr.h2 = { x: ptr.x, y: ptr.y }; curr.h1 = { x: curr.x - (ptr.x - curr.x), y: curr.y - (ptr.y - curr.y) };
-            renderDrawnPath();
+            curr.h2 = { x: ptr.x, y: ptr.y };
+            if (isClosingPathDrag && drawingNodes.length > 1) {
+                const start = drawingNodes[0];
+                const closePreviewHandle = {
+                    x: start.x - (ptr.x - start.x),
+                    y: start.y - (ptr.y - start.y)
+                };
+                renderDrawnPath(null, closePreviewHandle);
+            } else {
+                curr.h1 = { x: curr.x - (ptr.x - curr.x), y: curr.y - (ptr.y - curr.y) };
+                renderDrawnPath();
+            }
         } else if (drawingNodes.length > 0) {
             if (checkSnap(ptr)) {
                 if (!snapIndicator) {
-                    snapIndicator = new fabric.Circle({ left: drawingNodes[0].x, top: drawingNodes[0].y, radius: 8, originX: 'center', originY: 'center', fill: 'transparent', stroke: '#ff0000', strokeWidth: 2, selectable: false, evented: false, isTempLine: true });
+                    snapIndicator = new fabric.Circle({ left: drawingNodes[0].x, top: drawingNodes[0].y, radius: 8, originX: 'center', originY: 'center', fill: 'transparent', stroke: '#ff0000', strokeWidth: 2, selectable: false, evented: false, isTempLine: true, excludeFromExport: true });
                     canvas.add(snapIndicator);
                 }
             } else if (snapIndicator) { canvas.remove(snapIndicator); snapIndicator = null; }
@@ -1125,10 +1373,24 @@ function handleMouseMove(opt) {
     }
 }
 
-function handleMouseUp(opt) { if (vectorMode === 'pen') isDraggingHandle = false; }
-function handleDoubleClick() { if (vectorMode === 'pen') finishPenPath(false); }
+function handleMouseUp(opt) {
+    if (vectorMode !== 'pen') return;
+    if (isClosingPathDrag) {
+        const ptr = canvas.getPointer(opt.e);
+        const curr = drawingNodes[drawingNodes.length - 1];
+        const start = drawingNodes[0];
+        curr.h2 = { x: ptr.x, y: ptr.y };
+        start.h1 = { x: start.x - (ptr.x - start.x), y: start.y - (ptr.y - start.y) };
+        isClosingPathDrag = false;
+        isDraggingHandle = false;
+        finishPenPath(true, 'select');
+        return;
+    }
+    isDraggingHandle = false;
+}
+function handleDoubleClick() { if (vectorMode === 'pen') finishPenPath(false, 'pen'); }
 
-function finishPenPath(closed = false) {
+function finishPenPath(closed = false, modeAfter = 'pen') {
     if (drawingNodes.length > 1) {
         let pathStr = `M ${drawingNodes[0].x} ${drawingNodes[0].y} `;
         for (let i = 1; i < drawingNodes.length; i++) {
@@ -1139,17 +1401,33 @@ function finishPenPath(closed = false) {
             let prev = drawingNodes[drawingNodes.length-1]; let curr = drawingNodes[0];
             pathStr += `C ${prev.h2.x} ${prev.h2.y}, ${curr.h1.x} ${curr.h1.y}, ${curr.x} ${curr.y} Z`;
         }
-        const finalPath = new fabric.Path(pathStr, { fill: closed ? '#e0ebff' : 'transparent', stroke: '#000000', strokeWidth: 3, isCustomVector: true, customNodes: JSON.parse(JSON.stringify(drawingNodes)), isClosed: closed });
+        const finalPath = new fabric.Path(pathStr, {
+            fill: closed ? '#e0ebff' : 'transparent',
+            stroke: '#000000',
+            strokeWidth: 3,
+            strokeUniform: true,
+            isCustomVector: true,
+            customNodes: JSON.parse(JSON.stringify(drawingNodes)),
+            isClosed: closed,
+            objectCaching: false
+        });
         finalPath.set({ left: finalPath.left, top: finalPath.top });
         canvas.add(finalPath); canvas.setActiveObject(finalPath); saveHistory(); renderLayersPanel();
     }
     if (activeDrawPath) canvas.remove(activeDrawPath);
+    clearActiveDrawAnchors();
     if (snapIndicator) canvas.remove(snapIndicator);
-    drawingNodes = []; activeDrawPath = null; snapIndicator = null;
-    canvas.requestRenderAll(); setVectorMode('select');
+    drawingNodes = []; activeDrawPath = null; snapIndicator = null; isClosingPathDrag = false;
+    canvas.requestRenderAll();
+    if (modeAfter) setVectorMode(modeAfter);
 }
 
-function clearVectorHandles() { vectorHandles.forEach(h => canvas.remove(h)); vectorHandles = []; }
+function clearVectorHandles() {
+    vectorHandles.forEach(h => canvas.remove(h));
+    vectorHandles = [];
+    activeVectorEditObject = null;
+}
+function clearActiveDrawAnchors() { activeDrawAnchors.forEach(a => canvas.remove(a)); activeDrawAnchors = []; }
 
 function rebuildPathInPlace(obj) {
     if(!obj.customNodes || obj.customNodes.length < 2) return;
@@ -1157,10 +1435,21 @@ function rebuildPathInPlace(obj) {
     path.push(['M', nodes[0].x, nodes[0].y]);
     for (let i = 1; i < nodes.length; i++) path.push(['C', nodes[i-1].h2.x, nodes[i-1].h2.y, nodes[i].h1.x, nodes[i].h1.y, nodes[i].x, nodes[i].y]);
     if (obj.isClosed) { path.push(['C', nodes[nodes.length-1].h2.x, nodes[nodes.length-1].h2.y, nodes[0].h1.x, nodes[0].h1.y, nodes[0].x, nodes[0].y]); path.push(['Z']); }
-    obj.path = path; canvas.requestRenderAll();
+    obj.set({ path });
+    obj.dirty = true;
+    obj.setCoords();
+    canvas.requestRenderAll();
 }
 
-function rebuildPathFromNodes(obj) {
+function getNodeWorldPoint(obj, node) {
+    const matrix = obj.calcTransformMatrix();
+    return fabric.util.transformPoint(
+        { x: node.x - obj.pathOffset.x, y: node.y - obj.pathOffset.y },
+        matrix
+    );
+}
+
+function rebuildPathFromNodes(obj, options = {}) {
     let nodes = obj.customNodes; if(!nodes || nodes.length < 2) return;
     let pathStr = `M ${nodes[0].x} ${nodes[0].y} `;
     for (let i = 1; i < nodes.length; i++) {
@@ -1172,13 +1461,111 @@ function rebuildPathFromNodes(obj) {
         pathStr += `C ${prev.h2.x} ${prev.h2.y}, ${curr.h1.x} ${curr.h1.y}, ${curr.x} ${curr.y} Z`;
     }
     const newPath = new fabric.Path(pathStr);
-    obj.set({ path: newPath.path, width: newPath.width, height: newPath.height, pathOffset: newPath.pathOffset });
+    obj.set({
+        path: newPath.path,
+        width: newPath.width,
+        height: newPath.height,
+        pathOffset: newPath.pathOffset,
+        left: newPath.left,
+        top: newPath.top
+    });
+
+    if (Number.isInteger(options.preserveIndex) && options.preserveWorld) {
+        const keepNode = nodes[options.preserveIndex];
+        if (keepNode) {
+            const worldAfter = getNodeWorldPoint(obj, keepNode);
+            const dx = options.preserveWorld.x - worldAfter.x;
+            const dy = options.preserveWorld.y - worldAfter.y;
+            obj.set({
+                left: (obj.left || 0) + dx,
+                top: (obj.top || 0) + dy
+            });
+        }
+    }
+
     obj.setCoords(); canvas.requestRenderAll();
+}
+
+function lerpPoint(a, b, t) {
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+}
+
+function cubicPoint(p0, p1, p2, p3, t) {
+    const a = lerpPoint(p0, p1, t);
+    const b = lerpPoint(p1, p2, t);
+    const c = lerpPoint(p2, p3, t);
+    const d = lerpPoint(a, b, t);
+    const e = lerpPoint(b, c, t);
+    return lerpPoint(d, e, t);
+}
+
+function splitCubic(p0, p1, p2, p3, t) {
+    const a = lerpPoint(p0, p1, t);
+    const b = lerpPoint(p1, p2, t);
+    const c = lerpPoint(p2, p3, t);
+    const d = lerpPoint(a, b, t);
+    const e = lerpPoint(b, c, t);
+    const m = lerpPoint(d, e, t);
+    return {
+        left: { p0, p1: a, p2: d, p3: m },
+        right: { p0: m, p1: e, p2: c, p3 }
+    };
+}
+
+function insertAnchorOnNearestSegment(obj, point) {
+    const nodes = obj.customNodes || [];
+    if (nodes.length < 2) return;
+
+    const segCount = obj.isClosed ? nodes.length : nodes.length - 1;
+    let best = { segIndex: 0, t: 0.5, dist2: Number.POSITIVE_INFINITY };
+
+    for (let i = 0; i < segCount; i++) {
+        const a = nodes[i];
+        const b = nodes[(i + 1) % nodes.length];
+        const p0 = { x: a.x, y: a.y };
+        const p1 = { x: a.h2.x, y: a.h2.y };
+        const p2 = { x: b.h1.x, y: b.h1.y };
+        const p3 = { x: b.x, y: b.y };
+
+        for (let s = 0; s <= 24; s++) {
+            const t = s / 24;
+            const c = cubicPoint(p0, p1, p2, p3, t);
+            const dx = c.x - point.x;
+            const dy = c.y - point.y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < best.dist2) best = { segIndex: i, t, dist2: d2 };
+        }
+    }
+
+    const i = best.segIndex;
+    const a = nodes[i];
+    const bIdx = (i + 1) % nodes.length;
+    const b = nodes[bIdx];
+    const split = splitCubic(
+        { x: a.x, y: a.y },
+        { x: a.h2.x, y: a.h2.y },
+        { x: b.h1.x, y: b.h1.y },
+        { x: b.x, y: b.y },
+        best.t
+    );
+
+    a.h2 = { x: split.left.p1.x, y: split.left.p1.y };
+    const newNode = {
+        x: split.left.p3.x,
+        y: split.left.p3.y,
+        h1: { x: split.left.p2.x, y: split.left.p2.y },
+        h2: { x: split.right.p1.x, y: split.right.p1.y }
+    };
+    b.h1 = { x: split.right.p2.x, y: split.right.p2.y };
+    nodes.splice(i + 1, 0, newNode);
 }
 
 function spawnVectorHandles(obj) {
     clearVectorHandles();
     if (!obj.customNodes || vectorMode === 'select') return;
+    activeVectorEditObject = obj;
+    obj.strokeUniform = true;
+    obj.objectCaching = false;
     const matrix = obj.calcTransformMatrix();
 
     obj.customNodes.forEach((node, index) => {
@@ -1189,23 +1576,63 @@ function spawnVectorHandles(obj) {
         const anchor = new fabric.Circle({
             left: anchorPt.x, top: anchorPt.y, radius: 6, fill: '#fff', stroke: '#0d6efd', strokeWidth: 2,
             originX: 'center', originY: 'center', hasControls: false, hasBorders: false, isVectorHandle: true,
-            lockMovementX: vectorMode !== 'direct', lockMovementY: vectorMode !== 'direct', selectable: true, hoverCursor: cursorHover
+            lockMovementX: vectorMode !== 'direct', lockMovementY: vectorMode !== 'direct', selectable: true, hoverCursor: cursorHover,
+            excludeFromExport: true
         });
+        anchor.selectionBackgroundColor = 'rgba(13,110,253,0.18)';
 
         anchor.on('mousedown', () => {
-            if (vectorMode === 'delete') { obj.customNodes.splice(index, 1); rebuildPathFromNodes(obj); spawnVectorHandles(obj); saveHistory(); }
+            if (vectorMode === 'delete') {
+                if (!obj.customNodes || obj.customNodes.length <= 2) return;
+                obj.customNodes.splice(index, 1);
+                rebuildPathFromNodes(obj);
+                spawnVectorHandles(obj);
+                canvas.setActiveObject(obj);
+                canvas.requestRenderAll();
+                renderLayersPanel();
+                saveHistory();
+                return;
+            }
+            if (vectorMode === 'direct') {
+                // Direct mode should edit one anchor at a time.
+                if (canvas.getActiveObjects && canvas.getActiveObjects().length > 1) {
+                    canvas.discardActiveObject();
+                }
+                activeVectorEditObject = obj;
+                canvas.setActiveObject(anchor);
+                canvas.requestRenderAll();
+                renderLayersPanel();
+            }
         });
 
         anchor.on('moving', () => {
             if(vectorMode !== 'direct') return;
+            const preserveIndex = obj.customNodes.length > 1 ? (index === 0 ? 1 : 0) : -1;
+            const preserveWorld = preserveIndex >= 0 ? getNodeWorldPoint(obj, obj.customNodes[preserveIndex]) : null;
             const invMatrix = fabric.util.invertTransform(obj.calcTransformMatrix());
             const localPtr = fabric.util.transformPoint({x: anchor.left, y: anchor.top}, invMatrix);
-            const dx = (localPtr.x + obj.pathOffset.x) - node.x; const dy = (localPtr.y + obj.pathOffset.y) - node.y;
-            node.x += dx; node.y += dy; node.h1.x += dx; node.h1.y += dy; node.h2.x += dx; node.h2.y += dy;
-            rebuildPathInPlace(obj);
+            const nextX = localPtr.x + obj.pathOffset.x;
+            const nextY = localPtr.y + obj.pathOffset.y;
+            const h1Offset = { x: node.h1.x - node.x, y: node.h1.y - node.y };
+            const h2Offset = { x: node.h2.x - node.x, y: node.h2.y - node.y };
+            node.x = nextX;
+            node.y = nextY;
+            node.h1.x = nextX + h1Offset.x;
+            node.h1.y = nextY + h1Offset.y;
+            node.h2.x = nextX + h2Offset.x;
+            node.h2.y = nextY + h2Offset.y;
+            rebuildPathFromNodes(obj, { preserveIndex, preserveWorld });
         });
         
-        anchor.on('modified', () => { rebuildPathFromNodes(obj); spawnVectorHandles(obj); saveHistory(); });
+        anchor.on('modified', () => {
+            // Rebuild with normalized bounds so path bounding box always matches final geometry.
+            rebuildPathFromNodes(obj);
+            spawnVectorHandles(obj);
+            canvas.setActiveObject(obj);
+            canvas.requestRenderAll();
+            renderLayersPanel();
+            saveHistory();
+        });
         canvas.add(anchor); vectorHandles.push(anchor);
     });
 }
@@ -1326,7 +1753,9 @@ async function performTemplateSave() {
             method: 'POST', 
             headers: { 'Content-Type': 'application/json' }, 
             body: JSON.stringify({ 
-                name: document.getElementById('templateName').value, 
+                name: (document.getElementById('templateNameInput')?.value || document.getElementById('templateNameDisplay')?.textContent || '').trim(),
+                width: Math.round(TEMPLATE_WIDTH),
+                height: Math.round(TEMPLATE_HEIGHT),
                 layout_json: canvas.toJSON(['qrData', 'isCustomVector', 'customNodes', 'isClosed', 'originalMaskData', 'maskEditMode']) 
             }) 
         });

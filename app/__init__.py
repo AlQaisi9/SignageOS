@@ -52,7 +52,9 @@ def create_app():
     socketio.init_app(
         app,
         cors_allowed_origins=app.config.get('SOCKETIO_CORS_ALLOWED_ORIGINS', []),
-        async_mode='eventlet'
+        async_mode='eventlet',
+        ping_interval=app.config.get('SOCKETIO_PING_INTERVAL', 5),
+        ping_timeout=app.config.get('SOCKETIO_PING_TIMEOUT', 10)
     )
     login_manager.init_app(app)
     migrate.init_app(app, db)

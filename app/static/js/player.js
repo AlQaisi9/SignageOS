@@ -93,6 +93,29 @@ class ZoneController {
         }
     }
 
+    clearActiveMedia() {
+        if (this.timer) {
+            clearTimeout(this.timer);
+            this.timer = null;
+        }
+
+        // Stop native media elements (video/audio/web embeds that may continue briefly).
+        this.container.querySelectorAll('video, audio').forEach((media) => {
+            try {
+                media.pause();
+                media.currentTime = 0;
+            } catch (e) {}
+        });
+
+        // Explicitly destroy YT instance to prevent hidden/background audio.
+        if (this.ytPlayer && typeof this.ytPlayer.destroy === 'function') {
+            try {
+                this.ytPlayer.destroy();
+            } catch (e) {}
+        }
+        this.ytPlayer = null;
+    }
+
     // --- Apply Volume Immediately ---
     applyVolume(zoneConfig, globalVolume, volumeOverride) {
         // 1. Recalculate Factor
@@ -203,8 +226,8 @@ class ZoneController {
     }
 
     render(item) {
+        this.clearActiveMedia();
         this.container.innerHTML = ''; // Clear previous content
-        this.ytPlayer = null; // Reset player instance
         const style = 'width:100%; height:100%; object-fit: contain; display: block;';
         const slideClass = 'slide active';
 
@@ -252,6 +275,8 @@ class ZoneController {
                     rel: 0,
                     modestbranding: 1,
                     playsinline: 1,
+                    showinfo: 0,
+                    autohide: 1,
                     mute: (vol === 0) ? 1 : 0,
                     // --- SECURITY UPDATES ---
                     disablekb: 1,       // 1. Disable Keyboard Controls
@@ -271,7 +296,8 @@ class ZoneController {
                         }
                     },
                     onStateChange: (event) => {
-                        if (event.data === YT.PlayerState.ENDED && (!item.duration || item.duration <= 0)) {
+                        // Always advance on end for YouTube items.
+                        if (event.data === YT.PlayerState.ENDED) {
                             this.playNext();
                         }
                     },
@@ -300,7 +326,8 @@ class ZoneController {
         }
 
         // --- DURATION HANDLER ---
-        if (item.duration > 0) {
+        // YouTube should run to natural end; forcing a timer restarts short clips early.
+        if (item.type !== 'youtube' && item.duration > 0) {
             this.timer = setTimeout(() => this.playNext(), item.duration);
         } else {
             console.log(`[${this.containerId}] Playing forever`);

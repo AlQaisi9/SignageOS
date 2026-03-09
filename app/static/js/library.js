@@ -294,18 +294,43 @@ function openRenameModal(event, id, currentName, type, currentUrl) {
     const input = document.getElementById('renameInput');
     const urlGroup = document.getElementById('urlEditGroup');
     const urlInput = document.getElementById('urlInput');
+    const modalTitle = document.getElementById('renameModalTitle');
+    const nameLabel = document.getElementById('renameNameLabel');
+    const urlLabel = document.getElementById('renameUrlLabel');
 
     // Set Form Action
     form.action = `/media/rename/${id}`;
     input.value = currentName;
+    input.classList.remove('is-invalid');
     
     // UI logic for URLs (Web/YouTube)
     if (type === 'web' || type === 'youtube' || type === 'qr') {
         urlGroup.classList.remove('d-none');
-        urlInput.placeholder = (type === 'qr') ? 'QR Content (URL or Text)' : 'URL / Video Link';
-        urlInput.value = currentUrl;
+        if (type === 'youtube') {
+            modalTitle.innerText = 'Edit YouTube Video';
+            nameLabel.innerText = 'Video Name';
+            urlLabel.innerText = 'YouTube URL';
+            urlInput.placeholder = 'https://www.youtube.com/watch?v=...';
+            const isRawVideoId = currentUrl && !currentUrl.includes('http');
+            urlInput.value = isRawVideoId ? `https://www.youtube.com/watch?v=${currentUrl}` : currentUrl;
+        } else if (type === 'web') {
+            modalTitle.innerText = 'Edit Website Link';
+            nameLabel.innerText = 'Display Name';
+            urlLabel.innerText = 'Website URL';
+            urlInput.placeholder = 'https://...';
+            urlInput.value = currentUrl;
+        } else {
+            modalTitle.innerText = 'Edit QR Item';
+            nameLabel.innerText = 'Display Name';
+            urlLabel.innerText = 'QR Content';
+            urlInput.placeholder = 'QR Content (URL or Text)';
+            urlInput.value = currentUrl;
+        }
     } else {
+        modalTitle.innerText = 'Rename Item';
+        nameLabel.innerText = 'Display Name';
         urlGroup.classList.add('d-none');
+        urlInput.value = '';
     }
     
     // Auto-focus the name field
@@ -356,11 +381,36 @@ function openPreview(event, type, url, title) {
     let el;
     if (type === 'image') { el = document.createElement('img'); el.src = url; el.style.maxWidth = '100%'; el.style.maxHeight = '80vh'; }
     else if (type === 'video') { el = document.createElement('video'); el.src = url; el.controls = true; el.autoplay = true; el.style.maxWidth = '100%'; el.style.maxHeight = '80vh'; }
-    else if (type === 'youtube') { el = document.createElement('iframe'); el.src = `https://www.youtube.com/embed/${url}?autoplay=1`; el.style.width = '100%'; el.style.height = '500px'; el.style.border = 'none'; }
+    else if (type === 'youtube') { el = document.createElement('iframe'); el.src = `https://www.youtube.com/embed/${url}?autoplay=1&rel=0&modestbranding=1`; el.style.width = '100%'; el.style.height = '500px'; el.style.border = 'none'; el.allow = 'autoplay; encrypted-media'; }
     else if (type === 'qr') { el = document.createElement('img'); el.src = `https://api.qrserver.com/v1/create-qr-code/?size=1000x1000&data=${encodeURIComponent(url)}`; el.style.maxWidth = '100%'; el.style.maxHeight = '80vh'; el.style.background = 'white'; }
     else if (type === 'web') { el = document.createElement('iframe'); el.src = url; el.style.width = '100%'; el.style.height = '80vh'; el.style.border = 'none'; }
     if (el) container.appendChild(el);
     bootstrap.Modal.getOrCreateInstance(document.getElementById('previewModal')).show();
+}
+
+function stopPreviewMedia() {
+    const container = document.getElementById('previewContent');
+    if (!container) return;
+    container.querySelectorAll('video, audio').forEach((media) => {
+        try {
+            media.pause();
+            media.currentTime = 0;
+            media.removeAttribute('src');
+            media.load();
+        } catch (e) {}
+    });
+    container.querySelectorAll('iframe').forEach((frame) => {
+        try {
+            frame.src = 'about:blank';
+        } catch (e) {}
+    });
+    container.innerHTML = '';
+}
+
+const previewModalEl = document.getElementById('previewModal');
+if (previewModalEl) {
+    previewModalEl.addEventListener('hide.bs.modal', stopPreviewMedia);
+    previewModalEl.addEventListener('hidden.bs.modal', stopPreviewMedia);
 }
 
 // Global Drag & Drop

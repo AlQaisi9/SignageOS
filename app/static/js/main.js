@@ -25,6 +25,7 @@ function identifyAllScreens() {
 }
 
 const socket = io();
+window.appSocket = socket;
 
 // Listen for moderation updates
 socket.on('update_moderation_count', function() {

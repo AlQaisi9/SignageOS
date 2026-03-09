@@ -20,15 +20,15 @@
         <div class="col-6 col-md-3">
             <div class="card border-0 shadow-sm border-start border-4 border-primary h-100">
                 <div class="card-body py-3">
-                    <div class="d-flex flex-column flex-md-row align-items-center text-center text-md-start">
+                    <div class="d-flex flex-column flex-lg-row align-items-center text-center text-md-start">
                         <div class="flex-shrink-0 me-md-3 mb-2 mb-md-0">
                             <div class="bg-primary bg-opacity-10 rounded-circle p-3 text-primary">
                                 <i class="fas fa-object-group fa-lg"></i>
                             </div>
                         </div>
-                        <div>
+                        <div class="metric-text">
                             <div class="fs-4 fw-bold text-dark">{{ groups_total if groups_total is defined else groups|length }}</div>
-                            <div class="text-muted small fw-bold" style="font-size: 0.65rem;">TOTAL GROUPS</div>
+                            <div class="text-muted small fw-bold metric-label" style="font-size: 0.65rem;">TOTAL GROUPS</div>
                         </div>
                     </div>
                 </div>
@@ -37,17 +37,17 @@
         <div class="col-6 col-md-3">
             <div class="card border-0 shadow-sm border-start border-4 border-info h-100">
                 <div class="card-body py-3">
-                    <div class="d-flex flex-column flex-md-row align-items-center text-center text-md-start">
+                    <div class="d-flex flex-column flex-lg-row align-items-center text-center text-md-start">
                         <div class="flex-shrink-0 me-md-3 mb-2 mb-md-0">
                             <div class="bg-info bg-opacity-10 rounded-circle p-3 text-info">
                                 <i class="fas fa-desktop fa-lg"></i>
                             </div>
                         </div>
-                        <div>
+                        <div class="metric-text">
                             {% set ns = namespace(count=0) %}
                             {% for g in groups %}{% set ns.count = ns.count + g.screens|length %}{% endfor %}
                             <div class="fs-4 fw-bold text-dark">{{ ns.count }}</div>
-                            <div class="text-muted small fw-bold" style="font-size: 0.65rem;">GROUPED SCREENS</div>
+                            <div class="text-muted small fw-bold metric-label" style="font-size: 0.65rem;">GROUPED SCREENS</div>
                         </div>
                     </div>
                 </div>
@@ -92,6 +92,7 @@
                                     <i class="fas fa-pen me-2 text-secondary"></i>Edit Layout
                                 </a>
                             </li>
+                            <li><a class="dropdown-item" href="{{ url_for('main.preview_group', id=g.id) }}" target="_blank"><i class="fas fa-play me-2 text-success"></i>Preview Player</a></li>
                             <li><hr class="dropdown-divider"></li>
                             <li>
                                 <form action="{{ url_for('main.delete_group', id=g.id) }}" method="POST" onsubmit="return confirm('Disband group?');">
@@ -174,6 +175,9 @@
                         <td><span class="badge bg-light text-dark border">{{ g.layout_config|length if g.layout_config else 1 }} Zones</span></td>
                         <td><span class="badge bg-light text-dark border">{{ g.screens|length }} Devices</span></td>
                         <td class="text-end">
+                            <a class="btn btn-sm btn-outline-success me-1" href="{{ url_for('main.preview_group', id=g.id) }}" target="_blank" title="Preview Player">
+                                <i class="fas fa-play"></i>
+                            </a>
                             <button class="btn btn-sm btn-outline-secondary me-1" 
                                     data-id="{{ g.id }}" 
                                     data-action="{{ url_for('main.update_group_details', id=g.id) }}"
