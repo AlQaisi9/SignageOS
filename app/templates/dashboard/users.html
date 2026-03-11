@@ -18,6 +18,19 @@
     .users-table td, .users-table th { white-space: nowrap; }
     .users-table td:first-child, .users-table th:first-child { min-width: 220px; }
     .users-table td:last-child, .users-table th:last-child { min-width: 120px; }
+    .user-muted-line {
+        display: block;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+        line-height: 1.35;
+    }
+    .user-form-hint {
+        display: block;
+        margin-top: 0.35rem;
+        line-height: 1.35;
+        white-space: normal;
+    }
 </style>
 
 <div class="container-fluid">
@@ -44,7 +57,7 @@
                 <div class="card-body py-3">
                     <div class="d-flex flex-column flex-lg-row align-items-center text-center text-md-start">
                         <div class="flex-shrink-0 me-lg-3 mb-2 mb-lg-0">
-                            <div class="bg-primary bg-opacity-10 rounded-circle p-3 text-primary"><i class="fas fa-users fa-lg"></i></div>
+                            <div class="bg-primary bg-opacity-10 metric-icon-circle text-primary"><i class="fas fa-users fa-lg"></i></div>
                         </div>
                         <div class="metric-text">
                             <div class="fs-4 fw-bold text-dark">{{ users|length }}</div>
@@ -59,7 +72,7 @@
                 <div class="card-body py-3">
                     <div class="d-flex flex-column flex-lg-row align-items-center text-center text-md-start">
                         <div class="flex-shrink-0 me-lg-3 mb-2 mb-lg-0">
-                            <div class="bg-danger bg-opacity-10 rounded-circle p-3 text-danger"><i class="fas fa-user-shield fa-lg"></i></div>
+                            <div class="bg-danger bg-opacity-10 metric-icon-circle text-danger"><i class="fas fa-user-shield fa-lg"></i></div>
                         </div>
                         <div class="metric-text">
                             <div class="fs-4 fw-bold text-dark">{{ users|selectattr('role', 'equalto', 'super_admin')|list|length }}</div>
@@ -74,7 +87,7 @@
                 <div class="card-body py-3">
                     <div class="d-flex flex-column flex-lg-row align-items-center text-center text-md-start">
                         <div class="flex-shrink-0 me-lg-3 mb-2 mb-lg-0">
-                            <div class="bg-info bg-opacity-10 rounded-circle p-3 text-info"><i class="fas fa-building fa-lg"></i></div>
+                            <div class="bg-info bg-opacity-10 metric-icon-circle text-info"><i class="fas fa-building fa-lg"></i></div>
                         </div>
                         <div class="metric-text">
                             <div class="fs-4 fw-bold text-dark">{{ departments|length }}</div>
@@ -103,7 +116,7 @@
 
     <div id="gridView" class="row g-4 user-container d-none">
         {% for u in users %}
-        <div class="col-12 col-sm-6 col-lg-4 col-xl-3 user-item" data-name="{{ u.username|lower }}">
+        <div class="col-12 col-sm-6 col-lg-4 col-xl-3 user-item" data-name="{{ ((u.first_name or '') ~ ' ' ~ (u.last_name or '') ~ ' ' ~ u.username ~ ' ' ~ (u.email or ''))|lower }}">
             <div class="card h-100 border-0 shadow-sm hover-lift">
                 <div class="card-body text-center py-4">
                     <div class="mx-auto mb-3 d-flex align-items-center justify-content-center rounded-circle text-white fw-bold fs-4 shadow-sm" 
@@ -111,8 +124,10 @@
                         {{ u.username[:2]|upper }}
                     </div>
                     
-                    <h5 class="fw-bold text-dark mb-1">{{ u.username }}</h5>
-                    <div class="mb-3">
+                    <h5 class="fw-bold text-dark mb-1">{{ (u.first_name ~ ' ' ~ u.last_name)|trim if (u.first_name or u.last_name) else u.username }}</h5>
+                    <div class="text-muted small user-muted-line mb-1">@{{ u.username }}</div>
+                    <div class="text-muted small user-muted-line mb-2">{{ u.email or '-' }}</div>
+                    <div class="mb-3 d-flex flex-wrap justify-content-center gap-2">
                         {% if u.role == 'super_admin' %}
                             <span class="badge bg-danger bg-opacity-10 text-danger border border-danger px-2"><i class="fas fa-crown me-1"></i> Super Admin</span>
                         {% elif u.role == 'dept_admin' %}
@@ -120,19 +135,44 @@
                         {% else %}
                             <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary px-2"><i class="fas fa-user me-1"></i> Contributor</span>
                         {% endif %}
+                        {% if u.account_active %}
+                            <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle px-2"><i class="fas fa-circle-check me-1"></i> Active</span>
+                        {% else %}
+                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-2"><i class="fas fa-user-slash me-1"></i> Deactivated</span>
+                        {% endif %}
                     </div>
 
                     <div class="bg-light rounded p-2 mb-3">
-                        <small class="text-muted d-block text-truncate">
+                        <small class="text-muted user-muted-line">
                             <i class="fas fa-building me-1"></i> {{ u.department.name if u.department else 'No Department' }}
                         </small>
                     </div>
 
                     <div class="d-flex justify-content-center gap-2">
-                        <button class="btn btn-sm btn-outline-secondary" data-csp-onclick="openEditUser({{ u.id }}, '{{ u.username }}', '{{ u.role }}', '{{ u.department_id }}')">
+                        <button
+                            type="button"
+                            class="btn btn-sm btn-outline-secondary"
+                            data-bs-toggle="modal"
+                            data-bs-target="#editUserModal"
+                            data-user-id="{{ u.id }}"
+                            data-user-first-name="{{ u.first_name or '' }}"
+                            data-user-last-name="{{ u.last_name or '' }}"
+                            data-user-username="{{ u.username }}"
+                            data-user-email="{{ u.email or '' }}"
+                            data-user-role="{{ u.role }}"
+                            data-user-dept="{{ u.department_id if u.department_id else '' }}">
                             <i class="fas fa-pen"></i> Edit
                         </button>
                         {% if u.id != current_user.id %}
+                        {% if u.account_active %}
+                        <form action="{{ url_for('main.deactivate_user', id=u.id) }}" method="POST" data-csp-onsubmit="return confirm('Deactivate this user and sign them out now?');">
+                            <button class="btn btn-sm btn-outline-warning"><i class="fas fa-user-slash"></i></button>
+                        </form>
+                        {% else %}
+                        <form action="{{ url_for('main.activate_user', id=u.id) }}" method="POST" data-csp-onsubmit="return confirm('Activate this user account?');">
+                            <button class="btn btn-sm btn-outline-success"><i class="fas fa-user-check"></i></button>
+                        </form>
+                        {% endif %}
                         <form action="{{ url_for('main.delete_user', id=u.id) }}" method="POST" data-csp-onsubmit="return confirm('Delete this user?');">
                             <button class="btn btn-sm btn-outline-danger"><i class="fas fa-trash-alt"></i></button>
                         </form>
@@ -152,18 +192,23 @@
                         <th>User</th>
                         <th>Role</th>
                         <th>Department</th>
+                        <th>Status</th>
                         <th class="text-end">Actions</th>
                     </tr>
                 </thead>
                 <tbody>
                     {% for u in users %}
-                    <tr class="user-item" data-name="{{ u.username|lower }}">
+                    <tr class="user-item" data-name="{{ ((u.first_name or '') ~ ' ' ~ (u.last_name or '') ~ ' ' ~ u.username ~ ' ' ~ (u.email or ''))|lower }}">
                         <td>
                             <div class="d-flex align-items-center">
                                 <div class="user-table-avatar me-2">
                                     {{ u.username[:1]|upper }}
                                 </div>
-                                <span class="fw-bold">{{ u.username }}</span>
+                                <div>
+                                    <div class="fw-bold">{{ (u.first_name ~ ' ' ~ u.last_name)|trim if (u.first_name or u.last_name) else u.username }}</div>
+                                    <small class="text-muted user-muted-line">@{{ u.username }}</small>
+                                    <small class="text-muted user-muted-line">{{ u.email or '-' }}</small>
+                                </div>
                             </div>
                         </td>
                         <td>
@@ -176,11 +221,38 @@
                             {% endif %}
                         </td>
                         <td><span class="badge bg-light text-dark border">{{ u.department.name if u.department else '-' }}</span></td>
+                        <td>
+                            {% if u.account_active %}
+                                <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">Active</span>
+                            {% else %}
+                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Deactivated</span>
+                            {% endif %}
+                        </td>
                         <td class="text-end">
-                            <button class="btn btn-sm btn-outline-secondary me-1" data-csp-onclick="openEditUser({{ u.id }}, '{{ u.username }}', '{{ u.role }}', '{{ u.department_id }}')">
+                            <button
+                                type="button"
+                                class="btn btn-sm btn-outline-secondary me-1"
+                                data-bs-toggle="modal"
+                                data-bs-target="#editUserModal"
+                                data-user-id="{{ u.id }}"
+                                data-user-first-name="{{ u.first_name or '' }}"
+                                data-user-last-name="{{ u.last_name or '' }}"
+                                data-user-username="{{ u.username }}"
+                                data-user-email="{{ u.email or '' }}"
+                                data-user-role="{{ u.role }}"
+                                data-user-dept="{{ u.department_id if u.department_id else '' }}">
                                 <i class="fas fa-pen"></i>
                             </button>
                             {% if u.id != current_user.id %}
+                            {% if u.account_active %}
+                            <form action="{{ url_for('main.deactivate_user', id=u.id) }}" method="POST" class="d-inline" data-csp-onsubmit="return confirm('Deactivate and sign out this user now?');">
+                                <button class="btn btn-sm btn-outline-warning me-1"><i class="fas fa-user-slash"></i></button>
+                            </form>
+                            {% else %}
+                            <form action="{{ url_for('main.activate_user', id=u.id) }}" method="POST" class="d-inline" data-csp-onsubmit="return confirm('Activate this user?');">
+                                <button class="btn btn-sm btn-outline-success me-1"><i class="fas fa-user-check"></i></button>
+                            </form>
+                            {% endif %}
                             <form action="{{ url_for('main.delete_user', id=u.id) }}" method="POST" class="d-inline" data-csp-onsubmit="return confirm('Delete?');">
                                 <button class="btn btn-sm btn-outline-danger"><i class="fas fa-trash-alt"></i></button>
                             </form>
@@ -204,13 +276,28 @@
             </div>
             <div class="modal-body">
                 <div class="mb-3">
+                    <label class="form-label">First Name</label>
+                    <input type="text" name="first_name" class="form-control">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Last Name</label>
+                    <input type="text" name="last_name" class="form-control">
+                </div>
+                <div class="mb-3">
                     <label class="form-label">Username</label>
                     <input type="text" name="username" class="form-control" required>
                 </div>
                 <div class="mb-3">
+                    <label class="form-label">Email</label>
+                    <input type="email" name="email" class="form-control" required>
+                </div>
+                <div class="mb-3">
                     <label class="form-label">Password</label>
                     <input type="password" name="password" class="form-control" required>
-                    <small class="text-muted">Min 10 chars with uppercase, lowercase, number, and symbol.</small>
+                    <small class="text-muted user-form-hint">
+                        <span class="d-block">Minimum 10 characters.</span>
+                        <span class="d-block">Include uppercase, lowercase, number, and symbol.</span>
+                    </small>
                 </div>
                 <div class="row g-3">
                     <div class="col-md-6">
@@ -241,20 +328,35 @@
 
 <div class="modal fade" id="editUserModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered">
-        <form id="editUserForm" method="POST" class="modal-content">
+        <form id="editUserForm" method="POST" class="modal-content" autocomplete="off">
             <div class="modal-header">
                 <h5 class="modal-title">Edit User</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
                 <div class="mb-3">
+                    <label class="form-label">First Name</label>
+                    <input type="text" name="first_name" id="editFirstName" class="form-control">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Last Name</label>
+                    <input type="text" name="last_name" id="editLastName" class="form-control">
+                </div>
+                <div class="mb-3">
                     <label class="form-label">Username</label>
                     <input type="text" name="username" id="editUsername" class="form-control" required>
                 </div>
                 <div class="mb-3">
+                    <label class="form-label">Email</label>
+                    <input type="email" name="email" id="editEmail" class="form-control" required>
+                </div>
+                <div class="mb-3">
                     <label class="form-label">New Password <span class="text-muted small fw-normal">(Leave blank to keep current)</span></label>
-                    <small class="text-muted">If provided: min 10 chars with uppercase, lowercase, number, and symbol.</small>
-                    <input type="password" name="password" class="form-control" placeholder="••••••">
+                    <small class="text-muted user-form-hint">
+                        <span class="d-block">Optional: only set if you want to change it.</span>
+                        <span class="d-block">Minimum 10 characters with uppercase, lowercase, number, and symbol.</span>
+                    </small>
+                    <input type="password" name="password" class="form-control" placeholder="••••••" autocomplete="new-password" autocapitalize="off" spellcheck="false" data-lpignore="true">
                 </div>
                 <div class="row g-3">
                     <div class="col-md-6">
@@ -344,16 +446,28 @@
     });
 
     // 2. Edit User Logic
-    function openEditUser(id, username, role, deptId) {
-        const modal = new bootstrap.Modal(document.getElementById('editUserModal'));
-        const form = document.getElementById('editUserForm');
-        
-        form.action = `/users/update/${id}`;
-        document.getElementById('editUsername').value = username;
-        document.getElementById('editRole').value = role;
-        document.getElementById('editDept').value = (deptId === 'None' || deptId === '') ? "" : deptId;
-        
-        modal.show();
+    const editUserModalEl = document.getElementById('editUserModal');
+    if (editUserModalEl) {
+        editUserModalEl.addEventListener('show.bs.modal', (event) => {
+            const trigger = event.relatedTarget;
+            if (!trigger) return;
+            const id = trigger.getAttribute('data-user-id');
+            const firstName = trigger.getAttribute('data-user-first-name') || '';
+            const lastName = trigger.getAttribute('data-user-last-name') || '';
+            const username = trigger.getAttribute('data-user-username') || '';
+            const email = trigger.getAttribute('data-user-email') || '';
+            const role = trigger.getAttribute('data-user-role') || 'uploader';
+            const deptId = trigger.getAttribute('data-user-dept') || '';
+
+            const form = document.getElementById('editUserForm');
+            form.action = `/users/update/${id}`;
+            document.getElementById('editFirstName').value = firstName;
+            document.getElementById('editLastName').value = lastName;
+            document.getElementById('editUsername').value = username;
+            document.getElementById('editEmail').value = email;
+            document.getElementById('editRole').value = role;
+            document.getElementById('editDept').value = deptId ? String(deptId) : '';
+        });
     }
 
     // 3. Search Filter

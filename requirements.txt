@@ -17,3 +17,6 @@ python-magic
 pandas
 xlsxwriter
 requests
+redis
+rq
+Authlib

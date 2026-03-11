@@ -24,9 +24,19 @@ class User(UserMixin, db.Model):
     """
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(50), unique=True, nullable=False)
+    email = db.Column(db.String(255), unique=True, nullable=True, index=True)
+    first_name = db.Column(db.String(100), nullable=True)
+    last_name = db.Column(db.String(100), nullable=True)
     password_hash = db.Column(db.String(255), nullable=False)
+    account_active = db.Column(db.Boolean, default=True, nullable=False, index=True)
+    two_factor_enabled = db.Column(db.Boolean, default=True, nullable=False)
+    session_version = db.Column(db.Integer, default=1, nullable=False)
     role = db.Column(db.String(20), default='uploader') 
     department_id = db.Column(db.Integer, db.ForeignKey('department.id'), nullable=True)
+
+    @property
+    def is_active(self):
+        return bool(self.account_active)
 
 # ==========================================
 # 2. SCREEN MANAGEMENT
@@ -294,3 +304,93 @@ class LoginAttempt(db.Model):
     ip_address = db.Column(db.String(64), nullable=False, index=True)
     username_norm = db.Column(db.String(100), nullable=True, index=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+
+
+class OtpChallenge(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    purpose = db.Column(db.String(40), nullable=False, index=True)  # login | password_change
+    code_hash = db.Column(db.String(255), nullable=False)
+    payload_json = db.Column(db.JSON, nullable=True)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    attempts_remaining = db.Column(db.Integer, default=5, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    consumed_at = db.Column(db.DateTime, nullable=True, index=True)
+
+    user = db.relationship('User', backref='otp_challenges', lazy=True)
+
+
+class BackupCode(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    code_hash = db.Column(db.String(255), nullable=False)
+    batch_id = db.Column(db.String(64), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    used_at = db.Column(db.DateTime, nullable=True, index=True)
+
+    user = db.relationship('User', backref='backup_codes', lazy=True)
+
+
+class OtpAttempt(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    ip_address = db.Column(db.String(64), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True, index=True)
+    purpose = db.Column(db.String(64), nullable=False, index=True)
+    success = db.Column(db.Boolean, default=False, nullable=False, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+
+    user = db.relationship('User', backref='otp_attempts', lazy=True)
+
+
+class EmailTemplate(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    key = db.Column(db.String(80), unique=True, nullable=False, index=True)
+    subject_template = db.Column(db.String(255), nullable=False)
+    html_template = db.Column(db.Text, nullable=True)
+    text_template = db.Column(db.Text, nullable=False)
+    is_active = db.Column(db.Boolean, default=True, nullable=False, index=True)
+    updated_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    updater = db.relationship('User', backref='updated_email_templates', lazy=True)
+
+
+class AppSetting(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    key = db.Column(db.String(120), unique=True, nullable=False, index=True)
+    value_json = db.Column(db.JSON, nullable=True)
+    updated_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    updater = db.relationship('User', backref='updated_app_settings', lazy=True)
+
+
+class Notification(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    recipient_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True, index=True)
+    category = db.Column(db.String(64), nullable=False, index=True)
+    event_key = db.Column(db.String(80), nullable=False, index=True)
+    title = db.Column(db.String(180), nullable=False)
+    message = db.Column(db.Text, nullable=False)
+    action_url = db.Column(db.String(255), nullable=True)
+    payload_json = db.Column(db.JSON, nullable=True)
+    read_at = db.Column(db.DateTime, nullable=True, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+
+    recipient = db.relationship('User', foreign_keys=[recipient_id], backref='notifications', lazy=True)
+    actor = db.relationship('User', foreign_keys=[actor_id], backref='triggered_notifications', lazy=True)
+
+
+class NotificationPreference(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    category = db.Column(db.String(64), nullable=False, index=True)
+    channel = db.Column(db.String(16), nullable=False, default='both')
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    user = db.relationship('User', backref='notification_preferences', lazy=True)
+
+    __table_args__ = (
+        db.UniqueConstraint('user_id', 'category', name='uq_notification_pref_user_category'),
+    )

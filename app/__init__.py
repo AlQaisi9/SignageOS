@@ -1,10 +1,11 @@
 from flask import Flask
-from flask import request, session, g
+from flask import request, session, g, redirect, url_for, flash
 from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
 from flask_socketio import SocketIO
 from flask_login import LoginManager
 from flask_login import current_user
+from flask_login import logout_user
 from werkzeug.security import generate_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
 from sqlalchemy import text
@@ -60,6 +61,12 @@ def _ensure_legacy_schema_compat():
         ).fetchall()
         return {row[0] for row in cols}
 
+    def _ensure_table(table_name, create_sql):
+        if _table_exists(table_name):
+            return
+        db.session.execute(text(create_sql))
+        db.session.commit()
+
     # Existing compatibility: moderation payload column.
     if _table_exists('moderation_item'):
         moderation_cols = _column_names('moderation_item')
@@ -69,6 +76,48 @@ def _ensure_legacy_schema_compat():
             db.session.commit()
 
     # Additive columns introduced after initial schema bootstrapping.
+    if _table_exists('user'):
+        user_cols = _column_names('user')
+        if 'email' not in user_cols:
+            db.session.execute(text("ALTER TABLE \"user\" ADD COLUMN email VARCHAR(255)"))
+            db.session.commit()
+        if 'first_name' not in user_cols:
+            db.session.execute(text("ALTER TABLE \"user\" ADD COLUMN first_name VARCHAR(100)"))
+            db.session.commit()
+        if 'last_name' not in user_cols:
+            db.session.execute(text("ALTER TABLE \"user\" ADD COLUMN last_name VARCHAR(100)"))
+            db.session.commit()
+        if 'account_active' not in user_cols:
+            account_active_type = "BOOLEAN" if dialect == 'postgresql' else "INTEGER"
+            account_active_true = "TRUE" if dialect == 'postgresql' else "1"
+            db.session.execute(
+                text(f"ALTER TABLE \"user\" ADD COLUMN account_active {account_active_type} NOT NULL DEFAULT {account_active_true}")
+            )
+            db.session.commit()
+        if 'two_factor_enabled' not in user_cols:
+            two_factor_type = "BOOLEAN" if dialect == 'postgresql' else "INTEGER"
+            two_factor_true = "TRUE" if dialect == 'postgresql' else "1"
+            db.session.execute(
+                text(f"ALTER TABLE \"user\" ADD COLUMN two_factor_enabled {two_factor_type} NOT NULL DEFAULT {two_factor_true}")
+            )
+            db.session.commit()
+        if 'session_version' not in user_cols:
+            db.session.execute(text("ALTER TABLE \"user\" ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1"))
+            db.session.commit()
+        try:
+            if dialect == 'sqlite':
+                db.session.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_user_email ON \"user\"(email)"))
+            else:
+                db.session.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_user_email ON \"user\"(email)"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+        try:
+            db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_user_account_active ON \"user\"(account_active)"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
     if _table_exists('screen'):
         screen_cols = _column_names('screen')
         if 'music_sequence_id' not in screen_cols:
@@ -80,6 +129,125 @@ def _ensure_legacy_schema_compat():
         if 'music_sequence_id' not in group_cols:
             db.session.execute(text("ALTER TABLE screen_group ADD COLUMN music_sequence_id INTEGER"))
             db.session.commit()
+
+    json_type = "JSONB" if dialect == 'postgresql' else "JSON"
+    bool_type = "BOOLEAN" if dialect == 'postgresql' else "INTEGER"
+    bool_false = "FALSE" if dialect == 'postgresql' else "0"
+    bool_true = "TRUE" if dialect == 'postgresql' else "1"
+    ts_default = "NOW()" if dialect == 'postgresql' else "CURRENT_TIMESTAMP"
+    fk_user = "REFERENCES \"user\"(id)"
+    pk_col = "SERIAL PRIMARY KEY" if dialect == 'postgresql' else "INTEGER PRIMARY KEY AUTOINCREMENT"
+
+    _ensure_table(
+        'backup_code',
+        f"""
+        CREATE TABLE backup_code (
+            id {pk_col},
+            user_id INTEGER NOT NULL {fk_user},
+            code_hash VARCHAR(255) NOT NULL,
+            batch_id VARCHAR(64) NOT NULL,
+            created_at TIMESTAMP DEFAULT {ts_default},
+            used_at TIMESTAMP NULL
+        )
+        """
+    )
+    _ensure_table(
+        'otp_attempt',
+        f"""
+        CREATE TABLE otp_attempt (
+            id {pk_col},
+            ip_address VARCHAR(64) NOT NULL,
+            user_id INTEGER NULL {fk_user},
+            purpose VARCHAR(64) NOT NULL,
+            success {bool_type} NOT NULL DEFAULT {bool_false},
+            created_at TIMESTAMP DEFAULT {ts_default}
+        )
+        """
+    )
+    _ensure_table(
+        'email_template',
+        f"""
+        CREATE TABLE email_template (
+            id {pk_col},
+            key VARCHAR(80) NOT NULL UNIQUE,
+            subject_template VARCHAR(255) NOT NULL,
+            html_template TEXT NULL,
+            text_template TEXT NOT NULL,
+            is_active {bool_type} NOT NULL DEFAULT {bool_true},
+            updated_by INTEGER NULL {fk_user},
+            updated_at TIMESTAMP DEFAULT {ts_default}
+        )
+        """
+    )
+    _ensure_table(
+        'app_setting',
+        f"""
+        CREATE TABLE app_setting (
+            id {pk_col},
+            key VARCHAR(120) NOT NULL UNIQUE,
+            value_json {json_type} NULL,
+            updated_by INTEGER NULL {fk_user},
+            updated_at TIMESTAMP DEFAULT {ts_default}
+        )
+        """
+    )
+    _ensure_table(
+        'notification',
+        f"""
+        CREATE TABLE notification (
+            id {pk_col},
+            recipient_id INTEGER NOT NULL {fk_user},
+            actor_id INTEGER NULL {fk_user},
+            category VARCHAR(64) NOT NULL,
+            event_key VARCHAR(80) NOT NULL,
+            title VARCHAR(180) NOT NULL,
+            message TEXT NOT NULL,
+            action_url VARCHAR(255) NULL,
+            payload_json {json_type} NULL,
+            read_at TIMESTAMP NULL,
+            created_at TIMESTAMP DEFAULT {ts_default}
+        )
+        """
+    )
+    _ensure_table(
+        'notification_preference',
+        f"""
+        CREATE TABLE notification_preference (
+            id {pk_col},
+            user_id INTEGER NOT NULL {fk_user},
+            category VARCHAR(64) NOT NULL,
+            channel VARCHAR(16) NOT NULL DEFAULT 'both',
+            updated_at TIMESTAMP DEFAULT {ts_default}
+        )
+        """
+    )
+
+    try:
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_backup_code_user_id ON backup_code(user_id)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_backup_code_batch_id ON backup_code(batch_id)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_backup_code_used_at ON backup_code(used_at)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_otp_attempt_ip_address ON otp_attempt(ip_address)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_otp_attempt_user_id ON otp_attempt(user_id)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_otp_attempt_purpose ON otp_attempt(purpose)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_otp_attempt_created_at ON otp_attempt(created_at)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_otp_attempt_success ON otp_attempt(success)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_email_template_key ON email_template(key)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_email_template_is_active ON email_template(is_active)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_app_setting_key ON app_setting(key)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_recipient_id ON notification(recipient_id)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_actor_id ON notification(actor_id)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_category ON notification(category)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_event_key ON notification(event_key)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_read_at ON notification(read_at)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_created_at ON notification(created_at)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_recipient_created ON notification(recipient_id, created_at)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_recipient_read ON notification(recipient_id, read_at)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_pref_user_id ON notification_preference(user_id)"))
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_notification_pref_category ON notification_preference(category)"))
+        db.session.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_notification_pref_user_category ON notification_preference(user_id, category)"))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
 
 def create_app():
     app = Flask(__name__)
@@ -143,6 +311,29 @@ def create_app():
         expected = session.get('_csrf_token')
         if not submitted or not expected or not compare_digest(submitted, expected):
             return ("CSRF validation failed", 400)
+
+    @app.before_request
+    def enforce_auth_state():
+        if request.endpoint == 'static':
+            return
+        if not current_user.is_authenticated:
+            return
+        if request.endpoint == 'auth.logout':
+            return
+
+        if not bool(getattr(current_user, 'account_active', True)):
+            logout_user()
+            session.clear()
+            flash('Your account has been deactivated. Please contact an administrator.', 'warning')
+            return redirect(url_for('auth.login'))
+
+        expected_version = int(getattr(current_user, 'session_version', 1) or 1)
+        seen_version = int(session.get('auth_session_version', expected_version) or expected_version)
+        if seen_version != expected_version:
+            logout_user()
+            session.clear()
+            flash('Your session was updated. Please sign in again.', 'info')
+            return redirect(url_for('auth.login'))
 
     @app.after_request
     def add_security_headers(response):
@@ -238,6 +429,10 @@ def create_app():
         # Import Blueprints
         from app.auth import auth_bp
         from app.main import main_bp
+        from app.auth.routes import oauth as auth_oauth
+
+        if auth_oauth is not None:
+            auth_oauth.init_app(app)
         
         # Import Socket Events to register handlers
         from app import sockets

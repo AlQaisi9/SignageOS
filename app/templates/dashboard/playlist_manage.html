@@ -64,6 +64,15 @@
                                         <img src="{{ r2_domain }}/{{ item.media.filename }}" class="w-100 h-100" style="object-fit: cover;">
                                     {% elif item.media.file_type == 'video' %}
                                         <video src="{{ r2_domain }}/{{ item.media.filename }}#t=0.5" class="w-100 h-100 bg-dark" style="object-fit: cover;" preload="metadata"></video>
+                                    {% elif item.media.file_type == 'web' %}
+                                        {% set web_src = (item.media.filename or '')|lower %}
+                                        {% if '.mp4' in web_src or '.mov' in web_src or '.webm' in web_src or '.m3u8' in web_src %}
+                                            <video src="{{ item.media.filename }}#t=0.5" class="w-100 h-100 bg-dark" style="object-fit: cover;" preload="metadata"></video>
+                                        {% else %}
+                                            <div class="d-flex align-items-center justify-content-center h-100 text-info"><i class="fas fa-globe"></i></div>
+                                        {% endif %}
+                                    {% elif item.media.file_type == 'audio' %}
+                                        <div class="d-flex align-items-center justify-content-center h-100 text-primary"><i class="fas fa-music"></i></div>
                                     {% elif item.media.file_type == 'youtube' %}
                                         <img src="https://img.youtube.com/vi/{{ item.media.filename }}/mqdefault.jpg" class="w-100 h-100" style="object-fit: cover;">
                                         <div class="position-absolute top-0 end-0 p-1 pointer-events-none">
@@ -208,6 +217,14 @@
                                     {% elif m.file_type == 'qr' %}
                                         <img src="https://api.qrserver.com/v1/create-qr-code/?size=350x350&data={{ m.filename | urlencode }}" style="object-fit: contain; background: #fff;">
                                         <div class="position-absolute top-0 end-0 p-2 pointer-events-none"><div class="bg-dark rounded d-flex align-items-center justify-content-center shadow-sm" style="width: 24px; height: 24px;"><i class="fas fa-qrcode text-white" style="font-size: 12px;"></i></div></div>
+                                    {% elif m.file_type == 'web' %}
+                                        {% set web_src = (m.filename or '')|lower %}
+                                        {% if '.mp4' in web_src or '.mov' in web_src or '.webm' in web_src or '.m3u8' in web_src %}
+                                            <video src="{{ m.filename }}#t=0.5" class="w-100 h-100 bg-dark" style="object-fit: cover;" preload="metadata"></video>
+                                            <div class="position-absolute top-0 end-0 p-1 pointer-events-none"><i class="fas fa-globe text-white drop-shadow"></i></div>
+                                        {% else %}
+                                            <div class="d-flex align-items-center justify-content-center h-100 text-info"><i class="fas fa-globe fa-2x"></i></div>
+                                        {% endif %}
                                     {% else %}
                                         <div class="d-flex align-items-center justify-content-center h-100 text-info"><i class="fas fa-globe fa-2x"></i></div>
                                     {% endif %}
@@ -505,7 +522,15 @@
         if (mediaType === 'youtube') {
             return `<i class="fab fa-youtube text-danger me-1"></i> ${getCardTitle(mediaType, item.media_id)}`;
         }
-        const icon = mediaType === 'video' ? 'fa-video' : mediaType === 'qr' ? 'fa-qrcode' : mediaType === 'web' ? 'fa-globe' : 'fa-image';
+        const icon = mediaType === 'video'
+            ? 'fa-video'
+            : mediaType === 'qr'
+                ? 'fa-qrcode'
+                : mediaType === 'web'
+                    ? 'fa-globe'
+                    : mediaType === 'audio'
+                        ? 'fa-music'
+                        : 'fa-image';
         return `<i class="fas ${icon} text-primary me-1"></i> ${getCardTitle(mediaType, item.media_id)}`;
     }
 
@@ -558,7 +583,15 @@
             }
             return '<i class="fas fa-video text-muted"></i>';
         }
+        if (mediaType === 'audio') {
+            return '<i class="fas fa-music text-primary"></i>';
+        }
         if (mediaType === 'web') {
+            const video = mediaCard ? mediaCard.querySelector('video') : null;
+            const src = video ? video.getAttribute('src') : '';
+            if (src) {
+                return `<video src="${src}" class="w-100 h-100 bg-dark" style="object-fit: cover;" preload="metadata"></video>`;
+            }
             return '<i class="fas fa-globe text-info"></i>';
         }
         return '<i class="fas fa-layer-group text-muted"></i>';

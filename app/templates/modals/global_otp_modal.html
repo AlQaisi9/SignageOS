@@ -1,0 +1,63 @@
+<div class="modal fade" id="globalOtpModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg">
+            <form id="globalOtpForm" action="" method="POST">
+                <div class="modal-header border-0 pb-1">
+                    <h5 class="modal-title fw-bold">
+                        <i id="globalOtpIcon" class="fas fa-shield-alt text-primary me-2"></i>
+                        <span id="globalOtpTitle">Verify OTP</span>
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body pt-2">
+                    <p id="globalOtpDescription" class="text-muted small mb-3">
+                        Enter the 6-digit code sent to your email.
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">OTP Code</label>
+                        <input type="text" name="otp_code" id="globalOtpCodeInput" class="form-control otp-code-input" maxlength="6" minlength="6" pattern="[0-9]{6}" inputmode="numeric" required>
+                    </div>
+                    <small id="globalOtpHint" class="text-muted d-block"></small>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="submit" id="globalOtpSubmitBtn" class="btn btn-success w-100 fw-bold">
+                        <i class="fas fa-check-circle me-2"></i><span id="globalOtpSubmitText">Confirm</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script nonce="{{ csp_nonce() }}">
+    (function () {
+        function openGlobalOtpModal(config) {
+            if (typeof bootstrap === 'undefined') return;
+
+            var modalElement = document.getElementById('globalOtpModal');
+            var form = document.getElementById('globalOtpForm');
+            var title = document.getElementById('globalOtpTitle');
+            var description = document.getElementById('globalOtpDescription');
+            var submitText = document.getElementById('globalOtpSubmitText');
+            var hint = document.getElementById('globalOtpHint');
+            var icon = document.getElementById('globalOtpIcon');
+            var input = document.getElementById('globalOtpCodeInput');
+            if (!modalElement || !form || !title || !description || !submitText || !hint || !icon || !input) return;
+
+            var opts = config || {};
+            form.setAttribute('action', opts.action || '');
+            title.textContent = opts.title || 'Verify OTP';
+            description.textContent = opts.description || 'Enter the 6-digit code sent to your email.';
+            submitText.textContent = opts.submitText || 'Confirm';
+            hint.textContent = opts.hint || '';
+            icon.className = 'fas text-primary me-2 ' + (opts.iconClass || 'fa-shield-alt');
+            input.value = '';
+
+            var modal = bootstrap.Modal.getOrCreateInstance(modalElement);
+            modal.show();
+            setTimeout(function () { input.focus(); }, 120);
+        }
+
+        window.openGlobalOtpModal = openGlobalOtpModal;
+    })();
+</script>

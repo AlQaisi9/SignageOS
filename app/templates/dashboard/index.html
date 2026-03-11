@@ -245,6 +245,19 @@
                             {% elif m.file_type == 'video' %}
                                 <video src="{{ r2_domain }}/{{ m.filename }}#t=0.5" class="w-100 h-100 rounded object-fit-cover shadow-sm bg-dark" preload="metadata"></video>
                             
+                            {% elif m.file_type == 'audio' %}
+                                <div class="w-100 h-100 bg-primary bg-opacity-10 border rounded d-flex align-items-center justify-content-center text-primary">
+                                    <i class="fas fa-music"></i>
+                                </div>
+                            
+                            {% elif m.file_type == 'web' %}
+                                {% set web_src = (m.filename or '')|lower %}
+                                {% if '.mp4' in web_src or '.mov' in web_src or '.webm' in web_src or '.m3u8' in web_src %}
+                                    <video src="{{ m.filename }}#t=0.5" class="w-100 h-100 rounded object-fit-cover shadow-sm bg-dark" preload="metadata"></video>
+                                {% else %}
+                                    <div class="w-100 h-100 bg-light border rounded d-flex align-items-center justify-content-center text-info"><i class="fas fa-globe"></i></div>
+                                {% endif %}
+                            
                             {% elif m.file_type == 'qr' %}
                                 <img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data={{ m.filename | urlencode }}" class="w-100 h-100 rounded object-fit-cover shadow-sm bg-white">
                             

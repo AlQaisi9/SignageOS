@@ -35,6 +35,8 @@ def _utc_iso(dt):
 
 @socketio.on('connect')
 def handle_connect():
+    if current_user.is_authenticated:
+        join_room(f"user_{current_user.id}")
     print(f"Client connected: {request.sid}")
 
 

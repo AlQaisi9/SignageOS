@@ -172,6 +172,19 @@ body {
     hyphens: none;
     line-height: 1.1;
 }
+.metric-icon-circle {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    line-height: 1;
+}
+.metric-icon-circle i {
+    line-height: 1;
+}
 
 /* --- 5. Statuses & Badges --- */
 .status-badge {
@@ -451,6 +464,76 @@ body {
     box-shadow: 0 4px 6px rgba(0,0,0,0.05);
 }
 
+/* --- 10.1 Notifications UI --- */
+.topbar-actions {
+    min-height: 40px;
+}
+
+.notification-bell-btn {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.notification-unread-badge {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 20px;
+}
+
+.notification-dropdown {
+    width: min(380px, 95vw);
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+.notification-dropdown-list {
+    max-height: 420px;
+    overflow-y: auto;
+}
+
+.notification-item {
+    padding: 0.75rem 0.9rem;
+    border-bottom: 1px solid #f1f3f5;
+    cursor: pointer;
+}
+
+.notification-item:hover {
+    background: #f8f9fa;
+}
+
+.notification-item.unread {
+    background: #eef5ff;
+}
+
+.notification-item-title {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: #1f2937;
+}
+
+.notification-item-message {
+    font-size: 0.8rem;
+    color: #6b7280;
+}
+
+.notification-item-time {
+    font-size: 0.72rem;
+    color: #94a3b8;
+}
+
+/* --- 10.2 OTP Modal Shared Styles --- */
+.otp-code-input {
+    text-align: center;
+    letter-spacing: 0.28em;
+    font-size: 1.5rem;
+    font-weight: 700;
+}
+
 /* --- 10. Animations --- */
 .animate-pulse { animation: pulse-red 2s infinite; }
 
@@ -555,6 +638,11 @@ body {
         max-width: 100% !important;
         width: 100% !important;
         margin-bottom: 10px;
+    }
+
+    .otp-code-input {
+        letter-spacing: 0.2em;
+        font-size: 1.3rem;
     }
 
     /* Modal fix to prevent sidebar text-hiding logic from affecting tabs */

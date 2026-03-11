@@ -79,35 +79,37 @@
 
             {% endif %}
 
-            {% if current_user.role in ['super_admin', 'dept_admin'] %}
+            {% if current_user.role == 'super_admin' %}
             <div class="sidebar-divider my-3 border-top opacity-25"></div>
             <small class="text-uppercase px-3 mb-2 d-block sidebar-text" style="font-size: 0.7rem;">Administration</small>
             <a href="{{ url_for('main.activity_logs_view') }}" class="nav-link {{ 'active' if request.endpoint == 'main.activity_logs_view' else '' }}">
                 <i class="fas fa-clipboard-list"></i> <span class="sidebar-text">Activity Logs</span>
             </a>
-            {% if current_user.role == 'super_admin' %}
             <a href="{{ url_for('main.users_view') }}" class="nav-link {{ 'active' if request.endpoint == 'main.users_view' else '' }}">
                 <i class="fas fa-users-cog"></i> <span class="sidebar-text">User Management</span>
             </a>
-            {% endif %}
+            <a href="{{ url_for('main.email_templates_view') }}" class="nav-link {{ 'active' if request.endpoint in ['main.email_templates_view', 'main.email_templates_update', 'main.email_templates_reset'] else '' }}">
+                <i class="fas fa-envelope-open-text"></i> <span class="sidebar-text">Email Templates</span>
+            </a>
             {% endif %}
         </div>
 
         <div class="sidebar-footer mt-auto pt-3 border-top border-secondary border-opacity-10">
             <div class="px-3 mb-3">
-                <div class="user-profile-box d-flex align-items-center p-2 rounded bg-white bg-opacity-10 border border- border-opacity-25 overflow-hidden">
-                    <div class="text-white opacity-75">
-                        <i class="fas fa-user-circle fa-2x"></i>
-                    </div>
-                    <div class="overflow-hidden ms-2 sidebar-text">
-                        <div class="text-white fw-bold text-truncate small">{{ current_user.username }}</div>
-                        <div class="text-white text-opacity-50 small text-truncate" style="font-size: 0.65rem;">
-                            {{ current_user.role|replace('uploader', 'contributor')|replace('_', ' ')|title }}
+                <a href="{{ url_for('main.profile_view') }}" class="text-decoration-none">
+                    <div class="user-profile-box d-flex align-items-center p-2 rounded bg-white bg-opacity-10 border border- border-opacity-25 overflow-hidden {{ 'border-primary border-opacity-75' if request.endpoint == 'main.profile_view' else '' }}">
+                        <div class="text-white opacity-75">
+                            <i class="fas fa-user-circle fa-2x"></i>
+                        </div>
+                        <div class="overflow-hidden ms-2 sidebar-text">
+                            <div class="text-white fw-bold text-truncate small">{{ ((current_user.first_name or '') ~ ' ' ~ (current_user.last_name or ''))|trim if (current_user.first_name or current_user.last_name) else current_user.username }}</div>
+                            <div class="text-white text-opacity-50 small text-truncate" style="font-size: 0.65rem;">
+                                {{ current_user.role|replace('uploader', 'contributor')|replace('_', ' ')|title }}
+                            </div>
                         </div>
                     </div>
-                </div>
+                </a>
             </div>
-
             <a href="{{ url_for('auth.logout') }}" class="nav-link text-danger mb-2">
                 <i class="fas fa-sign-out-alt"></i> <span class="sidebar-text">Logout</span>
             </a>
@@ -116,6 +118,31 @@
 {% endif %}
 
     <div class="main-content">
+        {% if current_user.is_authenticated %}
+        <div class="topbar-actions d-flex justify-content-end mb-3">
+            <div class="dropdown">
+                <button class="btn btn-light border position-relative notification-bell-btn" type="button" id="notificationBellBtn" data-bs-toggle="dropdown" aria-expanded="false">
+                    <i class="fas fa-bell"></i>
+                    <span id="notificationUnreadBadge"
+                          class="badge rounded-pill bg-danger notification-unread-badge {{ 'd-none' if unread_notification_count == 0 else '' }}">
+                        {{ unread_notification_count }}
+                    </span>
+                </button>
+                <div class="dropdown-menu dropdown-menu-end shadow border-0 notification-dropdown" aria-labelledby="notificationBellBtn">
+                    <div class="d-flex justify-content-between align-items-center px-3 py-2 border-bottom">
+                        <span class="fw-semibold">Notifications</span>
+                        <button class="btn btn-link btn-sm text-decoration-none p-0" id="notificationMarkAllRead" type="button">Mark all read</button>
+                    </div>
+                    <div id="notificationDropdownList" class="notification-dropdown-list">
+                        <div class="px-3 py-3 text-muted small">Loading...</div>
+                    </div>
+                    <div class="border-top p-2 text-center">
+                        <a href="{{ url_for('main.notifications_view') }}" class="btn btn-sm btn-outline-primary w-100">See all</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
                 <div class="container-fluid px-0 mb-3">
@@ -133,6 +160,7 @@
     </div>
     {% if current_user.is_authenticated %}
     {% include 'modals/global_media_library.html' %}
+    {% include 'modals/global_otp_modal.html' %}
     {% endif %}
 
     <script nonce="{{ csp_nonce() }}" src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>

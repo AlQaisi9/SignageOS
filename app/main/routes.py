@@ -2,7 +2,6 @@ import os
 import re
 import uuid
 import hashlib
-import magic
 import shutil
 import io
 import requests
@@ -13,7 +12,7 @@ import imageio_ffmpeg
 import json
 from urllib.parse import quote_plus, urlparse
 from datetime import datetime
-from flask import render_template, request, redirect, url_for, flash, jsonify, current_app, abort
+from flask import render_template, request, redirect, url_for, flash, jsonify, current_app, abort, session
 from flask_login import login_required, current_user
 from app import db, socketio
 from app.main import main_bp
@@ -22,7 +21,8 @@ from app.models import (Screen, ScreenGroup, Playlist,
                         PlaylistItem, Media, Ticker, User,
                         Department, MediaFolder, Survey,
                         SurveyResponse, Template, ModerationItem, ActivityLog,
-                        MusicSequence, MusicSequenceItem)
+                        MusicSequence, MusicSequenceItem, BackupCode, EmailTemplate, AppSetting,
+                        Notification)
 from app.utils import (
     process_upload,
     extract_youtube_id,
@@ -32,12 +32,42 @@ from app.utils import (
     is_valid_template_access_token,
 )
 from app.activity import log_activity
-from werkzeug.security import generate_password_hash
+from werkzeug.security import generate_password_hash, check_password_hash
 from collections import Counter
 from sqlalchemy.orm.attributes import flag_modified
 import boto3
 from botocore.exceptions import NoCredentialsError
 from config import Config
+from app.security import (
+    normalize_email,
+    is_valid_email,
+    issue_otp_challenge,
+    verify_otp_challenge,
+    send_templated_email,
+    check_otp_verify_rate_limit,
+    check_otp_resend_rate_limit,
+    record_otp_attempt,
+    generate_backup_codes_for_user,
+    get_backup_code_summary,
+    get_email_template_keys,
+    get_email_template_entry,
+    update_email_template,
+    reset_email_template,
+    render_email_template,
+    get_email_branding,
+    update_email_branding,
+)
+from app.notifications import (
+    NOTIFICATION_CATEGORIES,
+    dispatch_notifications,
+    get_notification_settings_for_user,
+    update_notification_settings,
+)
+
+try:
+    import magic
+except Exception:  # pragma: no cover
+    magic = None
 
 TEMPLATE_MEDIA_PREFIX = "__TEMPLATE__:"
 DEFAULT_PAGE_SIZE = 12
@@ -145,11 +175,34 @@ def can_manage_infrastructure():
 
 
 def can_view_activity_logs():
-    return current_user.role in ['super_admin', 'dept_admin']
+    return current_user.role == 'super_admin'
 
 
 def audit_action(action, details=None, status_code=200):
     log_activity(action=action, details=details, status_code=status_code)
+
+
+def display_name(user):
+    if not user:
+        return 'Someone'
+    full = f"{(user.first_name or '').strip()} {(user.last_name or '').strip()}".strip()
+    return full or user.username or 'Someone'
+
+
+def get_moderation_recipients_for_user(source_user):
+    admins = User.query.filter(User.role.in_(['super_admin', 'dept_admin'])).all()
+    recipients = []
+    for admin in admins:
+        if admin.role == 'super_admin':
+            recipients.append(admin.id)
+            continue
+        if source_user.department_id is None:
+            if admin.department_id is None:
+                recipients.append(admin.id)
+            continue
+        if admin.department_id in {None, source_user.department_id}:
+            recipients.append(admin.id)
+    return sorted(set(recipients))
 
 def create_moderation_item(entity_type, entity_id, force_for_admin=False, payload_json=None):
     """Create/reset pending moderation item. Reopens old records if they exist."""
@@ -246,7 +299,7 @@ def get_selectable_templates():
 def get_selectable_surveys(active_only=False):
     query = apply_pending_entity_exclusion(get_authorized_surveys(), Survey, 'survey')
     if active_only:
-        query = query.filter_by(active=True)
+        query = query.filter(Survey.active.is_(True))
     return query
 
 def get_authorized_music_sequences():
@@ -502,6 +555,53 @@ def identify_all_screens():
 # =======================
 # MEDIA & UPLOADS
 # =======================
+def _sniff_mime_fallback(header):
+    if not header:
+        return ''
+
+    if header.startswith(b'\xFF\xD8\xFF'):
+        return 'image/jpeg'
+    if header.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if header.startswith((b'GIF87a', b'GIF89a')):
+        return 'image/gif'
+    if header.startswith(b'RIFF') and len(header) >= 12 and header[8:12] == b'WEBP':
+        return 'image/webp'
+    if header.startswith(b'%PDF'):
+        return 'application/pdf'
+    if header.startswith(b'RIFF') and len(header) >= 12 and header[8:12] == b'WAVE':
+        return 'audio/wav'
+    if header.startswith(b'ID3') or (len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xE0) == 0xE0):
+        return 'audio/mpeg'
+    if len(header) >= 12 and header[4:8] == b'ftyp':
+        brand = header[8:12].lower()
+        if brand.startswith(b'qt'):
+            return 'video/quicktime'
+        return 'video/mp4'
+    if header.startswith(b'\x1A\x45\xDF\xA3'):
+        return 'video/webm'
+    if header.startswith(b'\x00\x01\x00\x00'):
+        return 'font/ttf'
+    if header.startswith(b'OTTO'):
+        return 'font/otf'
+    if header.startswith(b'wOFF'):
+        return 'font/woff'
+    if header.startswith(b'wOF2'):
+        return 'font/woff2'
+    return ''
+
+
+def _sniff_mime(header):
+    if magic is not None:
+        try:
+            detected = magic.from_buffer(header, mime=True)
+            if detected:
+                return detected.lower()
+        except Exception:
+            pass
+    return _sniff_mime_fallback(header) or 'application/octet-stream'
+
+
 def allowed_file(file_obj, original_filename):
     """
     Combines extension checking and binary MIME type sniffing.
@@ -519,8 +619,10 @@ def allowed_file(file_obj, original_filename):
     # We read the first 2048 bytes to determine the true file type
     header = file_obj.read(2048)
     file_obj.seek(0) # IMPORTANT: Reset pointer after reading
-    
-    actual_mime = magic.from_buffer(header, mime=True)
+    if not header:
+        return False
+
+    actual_mime = _sniff_mime(header)
     
     # Mapping extensions to expected MIME types
     mime_map = {
@@ -568,10 +670,7 @@ def allowed_font_file(file_obj, original_filename):
         return False
 
     # MIME sniffing as additional defense (tolerate generic octet-stream for some environments).
-    try:
-        actual_mime = magic.from_buffer(header, mime=True)
-    except Exception:
-        actual_mime = ''
+    actual_mime = _sniff_mime(header)
 
     mime_map = {
         'ttf': {'font/ttf', 'application/x-font-ttf', 'application/octet-stream'},
@@ -778,6 +877,25 @@ def upload():
             'status': initial_status,
             'file_names': uploaded_names[:10]
         })
+        if initial_status != 'approved':
+            recipient_ids = get_moderation_recipients_for_user(current_user)
+            if recipient_ids:
+                dispatch_notifications(
+                    recipient_ids=recipient_ids,
+                    category='moderation_queue',
+                    event_key='media.upload.pending',
+                    title='New Upload Awaiting Approval',
+                    message=f'{display_name(current_user)} uploaded {processed_count} item(s) that require moderation approval.',
+                    actor_id=current_user.id,
+                    action_url=url_for('main.moderation', _external=True),
+                    payload_json={
+                        'upload_type': upload_type,
+                        'count': processed_count,
+                        'folder_id': folder_id,
+                        'file_names': uploaded_names[:10],
+                    },
+                )
+                socketio.emit('update_notifications')
         # Trigger real-time UI updates for admins
         socketio.emit('update_moderation_count')
         flash(success_flash, "success")
@@ -1207,6 +1325,19 @@ def api_media_library_upload():
         db.session.commit()
         audit_action('media.upload.modal', details={'media_id': new_media.id, 'folder_id': folder_id, 'file_type': file_type})
         if initial_status != 'approved':
+            recipient_ids = get_moderation_recipients_for_user(current_user)
+            if recipient_ids:
+                dispatch_notifications(
+                    recipient_ids=recipient_ids,
+                    category='moderation_queue',
+                    event_key='media.upload.pending',
+                    title='New Upload Awaiting Approval',
+                    message=f'{display_name(current_user)} uploaded "{new_media.name}" and it is waiting for approval.',
+                    actor_id=current_user.id,
+                    action_url=url_for('main.moderation', _external=True),
+                    payload_json={'media_id': new_media.id, 'name': new_media.name},
+                )
+                socketio.emit('update_notifications')
             socketio.emit('update_moderation_count')
 
         return jsonify({
@@ -2498,6 +2629,18 @@ def approve_media(id):
     media.status = 'approved'
     db.session.commit()
     audit_action('moderation.media.approve', details={'media_id': media.id, 'name': media.name})
+    if media.uploaded_by and media.uploaded_by != current_user.id:
+        dispatch_notifications(
+            recipient_ids=[media.uploaded_by],
+            category='moderation_updates',
+            event_key='media.approved',
+            title='Your Upload Was Approved',
+            message=f'{display_name(current_user)} approved your upload "{media.name}".',
+            actor_id=current_user.id,
+            action_url=url_for('main.library', _external=True),
+            payload_json={'media_id': media.id, 'name': media.name, 'status': 'approved'},
+        )
+        socketio.emit('update_notifications')
     
     # Notify sidebar and library
     socketio.emit('update_moderation_count')
@@ -2509,11 +2652,25 @@ def approve_media(id):
 def reject_media(id):
     if not can_manage_infrastructure(): return redirect(url_for('main.dashboard'))
     media = Media.query.get_or_404(id)
+    uploader_id = media.uploaded_by
+    media_name = media.name
     PlaylistItem.query.filter_by(media_id=media.id).delete()
     MusicSequenceItem.query.filter_by(media_id=media.id).delete()
     db.session.delete(media)
     db.session.commit()
     audit_action('moderation.media.reject', details={'media_id': media.id, 'name': media.filename})
+    if uploader_id and uploader_id != current_user.id:
+        dispatch_notifications(
+            recipient_ids=[uploader_id],
+            category='moderation_updates',
+            event_key='media.rejected',
+            title='Your Upload Was Rejected',
+            message=f'{display_name(current_user)} rejected your upload "{media_name}".',
+            actor_id=current_user.id,
+            action_url=url_for('main.library', _external=True),
+            payload_json={'name': media_name, 'status': 'rejected'},
+        )
+        socketio.emit('update_notifications')
     flash(f"Rejected {media.filename}", "warning")
     return redirect(url_for('main.moderation'))
 
@@ -2538,6 +2695,7 @@ def approve_entity(entity_type, entity_id):
     moderation_item = ModerationItem.query.filter_by(
         entity_type=entity_type, entity_id=entity_id, status='pending'
     ).first_or_404()
+    creator_id = moderation_item.created_by
 
     if entity_type == 'screen':
         entity = Screen.query.get(entity_id)
@@ -2603,6 +2761,18 @@ def approve_entity(entity_type, entity_id):
     moderation_item.reviewed_at = datetime.utcnow()
     db.session.commit()
     audit_action('moderation.entity.approve', details={'entity_type': entity_type, 'entity_id': entity_id})
+    if creator_id and creator_id != current_user.id:
+        dispatch_notifications(
+            recipient_ids=[creator_id],
+            category='moderation_updates',
+            event_key=f'{entity_type}.approved',
+            title=f'{entity_type.replace("_", " ").title()} Approved',
+            message=f'{display_name(current_user)} approved your {entity_type.replace("_", " ")} submission.',
+            actor_id=current_user.id,
+            action_url=url_for('main.moderation', _external=True),
+            payload_json={'entity_type': entity_type, 'entity_id': entity_id, 'status': 'approved'},
+        )
+        socketio.emit('update_notifications')
     socketio.emit('update_moderation_count')
     socketio.emit('playlist_update')
     flash(f"{entity_type.title()} approved.", "success")
@@ -2617,6 +2787,7 @@ def reject_entity(entity_type, entity_id):
     moderation_item = ModerationItem.query.filter_by(
         entity_type=entity_type, entity_id=entity_id, status='pending'
     ).first_or_404()
+    creator_id = moderation_item.created_by
 
     if entity_type == 'playlist':
         entity = Playlist.query.get(entity_id)
@@ -2663,6 +2834,18 @@ def reject_entity(entity_type, entity_id):
     moderation_item.reviewed_at = datetime.utcnow()
     db.session.commit()
     audit_action('moderation.entity.reject', details={'entity_type': entity_type, 'entity_id': entity_id})
+    if creator_id and creator_id != current_user.id:
+        dispatch_notifications(
+            recipient_ids=[creator_id],
+            category='moderation_updates',
+            event_key=f'{entity_type}.rejected',
+            title=f'{entity_type.replace("_", " ").title()} Rejected',
+            message=f'{display_name(current_user)} rejected your {entity_type.replace("_", " ")} submission.',
+            actor_id=current_user.id,
+            action_url=url_for('main.moderation', _external=True),
+            payload_json={'entity_type': entity_type, 'entity_id': entity_id, 'status': 'rejected'},
+        )
+        socketio.emit('update_notifications')
     socketio.emit('update_moderation_count')
     socketio.emit('playlist_update')
     flash(f"{entity_type.title()} rejected.", "warning")
@@ -2683,6 +2866,14 @@ def inject_pending_moderation():
             q2 = q2.filter(User.department_id == current_user.department_id)
         return dict(pending_mod_count=media_count + q2.count())
     return dict(pending_mod_count=0)
+
+
+@main_bp.app_context_processor
+def inject_notification_unread():
+    if not current_user.is_authenticated:
+        return dict(unread_notification_count=0)
+    unread_count = Notification.query.filter_by(recipient_id=current_user.id, read_at=None).count()
+    return dict(unread_notification_count=unread_count)
 
 @main_bp.route('/api/moderation/count')
 @login_required
@@ -3081,7 +3272,7 @@ def users_view():
     if current_user.role != 'super_admin':
         flash("Access Denied.", "danger")
         return redirect(url_for('main.dashboard'))
-    users = User.query.all()
+    users = User.query.order_by(User.account_active.desc(), User.username.asc()).all()
     departments = Department.query.all()
     return render_template('dashboard/users.html', users=users, departments=departments)
 
@@ -3089,7 +3280,10 @@ def users_view():
 @login_required
 def add_user():
     if current_user.role != 'super_admin': return redirect(url_for('main.dashboard'))
+    first_name = (request.form.get('first_name') or '').strip()
+    last_name = (request.form.get('last_name') or '').strip()
     username = (request.form.get('username') or '').strip()
+    email = normalize_email(request.form.get('email'))
     password = request.form.get('password') or ''
     role = request.form.get('role') or 'uploader'
     dept_id = request.form.get('department_id')
@@ -3101,6 +3295,9 @@ def add_user():
 
     if not username:
         flash("Username is required.", "danger")
+        return redirect(url_for('main.users_view'))
+    if not email or not is_valid_email(email):
+        flash("A valid email is required.", "danger")
         return redirect(url_for('main.users_view'))
     if role not in ALLOWED_USER_ROLES:
         flash("Invalid role selected.", "danger")
@@ -3114,9 +3311,15 @@ def add_user():
     if User.query.filter_by(username=username).first():
         flash(f"Username '{username}' already exists.", "danger")
         return redirect(url_for('main.users_view'))
+    if User.query.filter_by(email=email).first():
+        flash(f"Email '{email}' already exists.", "danger")
+        return redirect(url_for('main.users_view'))
 
     new_user = User(
+        first_name=first_name or None,
+        last_name=last_name or None,
         username=username,
+        email=email,
         password_hash=hash_password_secure(password),
         role=role,
         department_id=dept_id_int
@@ -3139,15 +3342,67 @@ def delete_user(id):
     flash("User deleted.", "success")
     return redirect(url_for('main.users_view'))
 
+
+@main_bp.route('/users/deactivate/<int:id>', methods=['POST'])
+@login_required
+def deactivate_user(id):
+    if current_user.role != 'super_admin':
+        return redirect(url_for('main.dashboard'))
+    if id == current_user.id:
+        flash("You cannot deactivate your own account.", "danger")
+        return redirect(url_for('main.users_view'))
+
+    user = User.query.get_or_404(id)
+    if not bool(user.account_active):
+        flash(f"User '{user.username}' is already deactivated.", "info")
+        return redirect(url_for('main.users_view'))
+
+    user.account_active = False
+    user.session_version = int(user.session_version or 1) + 1
+    db.session.commit()
+    socketio.emit(
+        'force_logout',
+        {'message': 'Your account has been deactivated by an administrator.'},
+        room=f"user_{user.id}",
+    )
+    audit_action('users.deactivate', details={'user_id': user.id, 'username': user.username})
+    flash(f"User '{user.username}' deactivated and signed out.", "warning")
+    return redirect(url_for('main.users_view'))
+
+
+@main_bp.route('/users/activate/<int:id>', methods=['POST'])
+@login_required
+def activate_user(id):
+    if current_user.role != 'super_admin':
+        return redirect(url_for('main.dashboard'))
+
+    user = User.query.get_or_404(id)
+    if bool(user.account_active):
+        flash(f"User '{user.username}' is already active.", "info")
+        return redirect(url_for('main.users_view'))
+
+    user.account_active = True
+    user.session_version = int(user.session_version or 1) + 1
+    db.session.commit()
+    audit_action('users.activate', details={'user_id': user.id, 'username': user.username})
+    flash(f"User '{user.username}' activated.", "success")
+    return redirect(url_for('main.users_view'))
+
 @main_bp.route('/users/update/<int:id>', methods=['POST'])
 @login_required
 def update_user(id):
     if current_user.role != 'super_admin': return redirect(url_for('main.dashboard'))
     user = User.query.get_or_404(id)
+    first_name = (request.form.get('first_name') or '').strip()
+    last_name = (request.form.get('last_name') or '').strip()
     username = (request.form.get('username') or '').strip()
+    email = normalize_email(request.form.get('email'))
     role = request.form.get('role') or 'uploader'
     if not username:
         flash("Username is required.", "danger")
+        return redirect(url_for('main.users_view'))
+    if not email or not is_valid_email(email):
+        flash("A valid email is required.", "danger")
         return redirect(url_for('main.users_view'))
     if role not in ALLOWED_USER_ROLES:
         flash("Invalid role selected.", "danger")
@@ -3156,8 +3411,15 @@ def update_user(id):
     if existing_user and existing_user.id != user.id:
         flash(f"Username '{username}' already exists.", "danger")
         return redirect(url_for('main.users_view'))
+    existing_email_user = User.query.filter_by(email=email).first()
+    if existing_email_user and existing_email_user.id != user.id:
+        flash(f"Email '{email}' already exists.", "danger")
+        return redirect(url_for('main.users_view'))
 
+    user.first_name = first_name or None
+    user.last_name = last_name or None
     user.username = username
+    user.email = email
     user.role = role
     dept_id = request.form.get('department_id')
     try:
@@ -3175,6 +3437,431 @@ def update_user(id):
     db.session.commit()
     flash(f"User '{user.username}' updated.", "success")
     return redirect(url_for('main.users_view'))
+
+
+@main_bp.route('/profile', methods=['GET'])
+@login_required
+def profile_view():
+    otp_pending = bool(session.pop('profile_password_otp_pending', None))
+    backup_codes_otp_pending = bool(session.pop('profile_backup_codes_otp_pending', None))
+    two_factor_disable_otp_pending = bool(session.pop('profile_2fa_disable_otp_pending', None))
+    backup_summary = get_backup_code_summary(current_user.id)
+    fresh_backup_codes = session.pop('fresh_backup_codes', None)
+    notification_settings = get_notification_settings_for_user(current_user.id)
+    active_tab = (request.args.get('tab') or 'account').strip().lower()
+    if active_tab not in {'account', 'security', 'notifications'}:
+        active_tab = 'account'
+    return render_template(
+        'dashboard/profile.html',
+        otp_pending=otp_pending,
+        backup_codes_otp_pending=backup_codes_otp_pending,
+        two_factor_disable_otp_pending=two_factor_disable_otp_pending,
+        backup_summary=backup_summary,
+        fresh_backup_codes=fresh_backup_codes,
+        notification_settings=notification_settings,
+        active_tab=active_tab,
+    )
+
+
+@main_bp.route('/profile/password/request', methods=['POST'])
+@login_required
+def profile_request_password_change():
+    old_password = request.form.get('old_password') or ''
+    new_password = request.form.get('new_password') or ''
+    confirm_new_password = request.form.get('confirm_new_password') or ''
+
+    if not current_user.email:
+        flash("Your account has no email configured. Contact administrator.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+    if not is_valid_email(current_user.email):
+        flash("Your account email is invalid. Contact administrator.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+    if not check_password_hash(current_user.password_hash or '', old_password):
+        flash("Old password is incorrect.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+    if new_password != confirm_new_password:
+        flash("New password and confirmation do not match.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+    if old_password == new_password:
+        flash("New password must be different from the old password.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    password_error = validate_password_strength(new_password)
+    if password_error:
+        flash(password_error, "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    ip = (request.remote_addr or '').strip() or 'unknown'
+    allowed, message = check_otp_resend_rate_limit(ip, current_user.id, 'password_change_resend')
+    if not allowed:
+        record_otp_attempt(ip, current_user.id, 'password_change_resend', success=False)
+        flash(message, "warning")
+        audit_action('auth.password_change_otp_resend_rate_limited', details={'user_id': current_user.id}, status_code=429)
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    new_password_hash = hash_password_secure(new_password)
+    otp_code, _ = issue_otp_challenge(
+        current_user.id,
+        'password_change',
+        payload_json={'new_password_hash': new_password_hash}
+    )
+    sent = send_templated_email(
+        current_user.email,
+        'otp_password_change',
+        {
+            'username': current_user.username,
+            'otp_code': otp_code,
+            'ttl_minutes': current_app.config.get("OTP_CODE_TTL_MINUTES", 10),
+        },
+        fallback_subject='SignageOS Password Change OTP',
+        fallback_text=f'Your SignageOS password change code is: {otp_code}\n\nThis code expires in {current_app.config.get("OTP_CODE_TTL_MINUTES", 10)} minutes.'
+    )
+    if not sent:
+        record_otp_attempt(ip, current_user.id, 'password_change_resend', success=False)
+        if current_app.config.get('ENV') != 'production':
+            flash(f"DEV OTP: {otp_code}", "warning")
+        else:
+            flash("Unable to send OTP email. Please try again.", "danger")
+            audit_action('auth.password_change_otp_send_failed', details={'user_id': current_user.id}, status_code=503)
+            return redirect(url_for('main.profile_view', tab='security'))
+    record_otp_attempt(ip, current_user.id, 'password_change_resend', success=True)
+
+    session['profile_password_otp_pending'] = True
+    flash("OTP code sent to your email. Enter it below to confirm password change.", "info")
+    audit_action('auth.password_change_requested', details={'user_id': current_user.id})
+    return redirect(url_for('main.profile_view', tab='security'))
+
+
+@main_bp.route('/profile/password/confirm', methods=['POST'])
+@login_required
+def profile_confirm_password_change():
+    ip = (request.remote_addr or '').strip() or 'unknown'
+    allowed, message = check_otp_verify_rate_limit(ip, current_user.id, 'password_change_verify')
+    if not allowed:
+        record_otp_attempt(ip, current_user.id, 'password_change_verify', success=False)
+        flash(message, "danger")
+        audit_action('auth.password_change_otp_rate_limited', details={'user_id': current_user.id}, status_code=429)
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    otp_code = (request.form.get('otp_code') or '').strip()
+    ok, message, challenge = verify_otp_challenge(current_user.id, 'password_change', otp_code)
+    if not ok:
+        record_otp_attempt(ip, current_user.id, 'password_change_verify', success=False)
+        session['profile_password_otp_pending'] = True
+        flash(message, "danger")
+        audit_action('auth.password_change_otp_failed', details={'user_id': current_user.id}, status_code=401)
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    payload = challenge.payload_json or {}
+    new_password_hash = (payload.get('new_password_hash') or '').strip()
+    if not new_password_hash:
+        flash("Password change payload missing. Please request a new OTP.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    current_user.password_hash = new_password_hash
+    db.session.commit()
+    record_otp_attempt(ip, current_user.id, 'password_change_verify', success=True)
+    session.pop('profile_password_otp_pending', None)
+    flash("Password updated successfully.", "success")
+    audit_action('auth.password_changed', details={'user_id': current_user.id})
+    return redirect(url_for('main.profile_view', tab='security'))
+
+
+@main_bp.route('/profile/2fa/enable', methods=['POST'])
+@login_required
+def profile_enable_two_factor():
+    if bool(current_user.two_factor_enabled):
+        flash("Two-factor authentication is already enabled.", "info")
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    current_user.two_factor_enabled = True
+    db.session.commit()
+    session.pop('profile_2fa_disable_otp_pending', None)
+    flash("Two-factor authentication enabled.", "success")
+    audit_action('auth.2fa_enabled', details={'user_id': current_user.id})
+    return redirect(url_for('main.profile_view', tab='security'))
+
+
+@main_bp.route('/profile/2fa/disable/request', methods=['POST'])
+@login_required
+def profile_request_disable_two_factor():
+    if not bool(current_user.two_factor_enabled):
+        flash("Two-factor authentication is already disabled.", "info")
+        return redirect(url_for('main.profile_view', tab='security'))
+    if not current_user.email:
+        flash("Your account has no email configured. Contact administrator.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+    if not is_valid_email(current_user.email):
+        flash("Your account email is invalid. Contact administrator.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    ip = (request.remote_addr or '').strip() or 'unknown'
+    allowed, message = check_otp_resend_rate_limit(ip, current_user.id, 'two_factor_disable_resend')
+    if not allowed:
+        record_otp_attempt(ip, current_user.id, 'two_factor_disable_resend', success=False)
+        flash(message, "warning")
+        audit_action('auth.2fa_disable_otp_resend_rate_limited', details={'user_id': current_user.id}, status_code=429)
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    otp_code, _ = issue_otp_challenge(current_user.id, 'two_factor_disable')
+    sent = send_templated_email(
+        current_user.email,
+        'otp_password_change',
+        {
+            'username': current_user.username,
+            'otp_code': otp_code,
+            'ttl_minutes': current_app.config.get("OTP_CODE_TTL_MINUTES", 10),
+        },
+        fallback_subject='SignageOS Two-Factor Disable OTP',
+        fallback_text=f'Your SignageOS code to disable two-factor authentication is: {otp_code}\n\nThis code expires in {current_app.config.get("OTP_CODE_TTL_MINUTES", 10)} minutes.'
+    )
+    if not sent:
+        record_otp_attempt(ip, current_user.id, 'two_factor_disable_resend', success=False)
+        if current_app.config.get('ENV') != 'production':
+            flash(f"DEV OTP: {otp_code}", "warning")
+        else:
+            flash("Unable to send OTP email. Please try again.", "danger")
+            audit_action('auth.2fa_disable_otp_send_failed', details={'user_id': current_user.id}, status_code=503)
+            return redirect(url_for('main.profile_view', tab='security'))
+
+    record_otp_attempt(ip, current_user.id, 'two_factor_disable_resend', success=True)
+    session['profile_2fa_disable_otp_pending'] = True
+    flash("OTP code sent to your email. Enter it to confirm turning off 2FA.", "info")
+    audit_action('auth.2fa_disable_requested', details={'user_id': current_user.id})
+    return redirect(url_for('main.profile_view', tab='security'))
+
+
+@main_bp.route('/profile/2fa/disable/confirm', methods=['POST'])
+@login_required
+def profile_confirm_disable_two_factor():
+    ip = (request.remote_addr or '').strip() or 'unknown'
+    allowed, message = check_otp_verify_rate_limit(ip, current_user.id, 'two_factor_disable_verify')
+    if not allowed:
+        record_otp_attempt(ip, current_user.id, 'two_factor_disable_verify', success=False)
+        flash(message, "danger")
+        audit_action('auth.2fa_disable_otp_rate_limited', details={'user_id': current_user.id}, status_code=429)
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    otp_code = (request.form.get('otp_code') or '').strip()
+    ok, message, _challenge = verify_otp_challenge(current_user.id, 'two_factor_disable', otp_code)
+    if not ok:
+        record_otp_attempt(ip, current_user.id, 'two_factor_disable_verify', success=False)
+        session['profile_2fa_disable_otp_pending'] = True
+        flash(message, "danger")
+        audit_action('auth.2fa_disable_otp_failed', details={'user_id': current_user.id}, status_code=401)
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    current_user.two_factor_enabled = False
+    db.session.commit()
+    record_otp_attempt(ip, current_user.id, 'two_factor_disable_verify', success=True)
+    session.pop('profile_2fa_disable_otp_pending', None)
+    flash("Two-factor authentication disabled.", "success")
+    audit_action('auth.2fa_disabled', details={'user_id': current_user.id})
+    return redirect(url_for('main.profile_view', tab='security'))
+
+
+@main_bp.route('/profile/backup-codes/generate', methods=['POST'])
+@login_required
+def profile_generate_backup_codes():
+    if not current_user.email:
+        flash("Your account has no email configured. Contact administrator.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+    if not is_valid_email(current_user.email):
+        flash("Your account email is invalid. Contact administrator.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    ip = (request.remote_addr or '').strip() or 'unknown'
+    allowed, message = check_otp_resend_rate_limit(ip, current_user.id, 'backup_codes_resend')
+    if not allowed:
+        record_otp_attempt(ip, current_user.id, 'backup_codes_resend', success=False)
+        flash(message, "warning")
+        audit_action('auth.backup_codes_otp_resend_rate_limited', details={'user_id': current_user.id}, status_code=429)
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    otp_code, _ = issue_otp_challenge(
+        current_user.id,
+        'backup_codes',
+        payload_json={'regenerate': False}
+    )
+    sent = send_templated_email(
+        current_user.email,
+        'otp_password_change',
+        {
+            'username': current_user.username,
+            'otp_code': otp_code,
+            'ttl_minutes': current_app.config.get("OTP_CODE_TTL_MINUTES", 10),
+        },
+        fallback_subject='SignageOS Backup Codes OTP',
+        fallback_text=f'Your SignageOS backup codes verification code is: {otp_code}\n\nThis code expires in {current_app.config.get("OTP_CODE_TTL_MINUTES", 10)} minutes.'
+    )
+    if not sent:
+        record_otp_attempt(ip, current_user.id, 'backup_codes_resend', success=False)
+        if current_app.config.get('ENV') != 'production':
+            flash(f"DEV OTP: {otp_code}", "warning")
+        else:
+            flash("Unable to send OTP email. Please try again.", "danger")
+            audit_action('auth.backup_codes_otp_send_failed', details={'user_id': current_user.id}, status_code=503)
+            return redirect(url_for('main.profile_view', tab='security'))
+    record_otp_attempt(ip, current_user.id, 'backup_codes_resend', success=True)
+    session['profile_backup_codes_otp_pending'] = True
+    flash("OTP code sent to your email. Enter it below to generate backup codes.", "info")
+    audit_action('auth.backup_codes_generate_requested', details={'user_id': current_user.id})
+    return redirect(url_for('main.profile_view', tab='security'))
+
+
+@main_bp.route('/profile/backup-codes/regenerate', methods=['POST'])
+@login_required
+def profile_regenerate_backup_codes():
+    if not current_user.email:
+        flash("Your account has no email configured. Contact administrator.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+    if not is_valid_email(current_user.email):
+        flash("Your account email is invalid. Contact administrator.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    ip = (request.remote_addr or '').strip() or 'unknown'
+    allowed, message = check_otp_resend_rate_limit(ip, current_user.id, 'backup_codes_resend')
+    if not allowed:
+        record_otp_attempt(ip, current_user.id, 'backup_codes_resend', success=False)
+        flash(message, "warning")
+        audit_action('auth.backup_codes_otp_resend_rate_limited', details={'user_id': current_user.id}, status_code=429)
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    otp_code, _ = issue_otp_challenge(
+        current_user.id,
+        'backup_codes',
+        payload_json={'regenerate': True}
+    )
+    sent = send_templated_email(
+        current_user.email,
+        'otp_password_change',
+        {
+            'username': current_user.username,
+            'otp_code': otp_code,
+            'ttl_minutes': current_app.config.get("OTP_CODE_TTL_MINUTES", 10),
+        },
+        fallback_subject='SignageOS Backup Codes OTP',
+        fallback_text=f'Your SignageOS backup codes verification code is: {otp_code}\n\nThis code expires in {current_app.config.get("OTP_CODE_TTL_MINUTES", 10)} minutes.'
+    )
+    if not sent:
+        record_otp_attempt(ip, current_user.id, 'backup_codes_resend', success=False)
+        if current_app.config.get('ENV') != 'production':
+            flash(f"DEV OTP: {otp_code}", "warning")
+        else:
+            flash("Unable to send OTP email. Please try again.", "danger")
+            audit_action('auth.backup_codes_otp_send_failed', details={'user_id': current_user.id}, status_code=503)
+            return redirect(url_for('main.profile_view', tab='security'))
+    record_otp_attempt(ip, current_user.id, 'backup_codes_resend', success=True)
+    session['profile_backup_codes_otp_pending'] = True
+    flash("OTP code sent to your email. Enter it below to regenerate backup codes.", "info")
+    audit_action('auth.backup_codes_regenerate_requested', details={'user_id': current_user.id})
+    return redirect(url_for('main.profile_view', tab='security'))
+
+
+@main_bp.route('/profile/backup-codes/confirm', methods=['POST'])
+@login_required
+def profile_confirm_backup_codes():
+    ip = (request.remote_addr or '').strip() or 'unknown'
+    allowed, message = check_otp_verify_rate_limit(ip, current_user.id, 'backup_codes_verify')
+    if not allowed:
+        record_otp_attempt(ip, current_user.id, 'backup_codes_verify', success=False)
+        flash(message, "danger")
+        audit_action('auth.backup_codes_otp_rate_limited', details={'user_id': current_user.id}, status_code=429)
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    otp_code = (request.form.get('otp_code') or '').strip()
+    ok, message, challenge = verify_otp_challenge(current_user.id, 'backup_codes', otp_code)
+    if not ok:
+        record_otp_attempt(ip, current_user.id, 'backup_codes_verify', success=False)
+        session['profile_backup_codes_otp_pending'] = True
+        flash(message, "danger")
+        audit_action('auth.backup_codes_otp_failed', details={'user_id': current_user.id}, status_code=401)
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    payload = challenge.payload_json or {}
+    regenerate = bool(payload.get('regenerate'))
+    codes, _batch_id = generate_backup_codes_for_user(current_user.id, regenerate=regenerate, count=10)
+    session['fresh_backup_codes'] = codes
+    session.pop('profile_backup_codes_otp_pending', None)
+    record_otp_attempt(ip, current_user.id, 'backup_codes_verify', success=True)
+    if regenerate:
+        flash("Backup codes regenerated. Old unused codes were invalidated.", "success")
+        audit_action('auth.backup_codes_regenerated', details={'user_id': current_user.id})
+    else:
+        flash("Backup codes generated. Store them securely; they are shown only once.", "success")
+        audit_action('auth.backup_codes_generated', details={'user_id': current_user.id})
+    return redirect(url_for('main.profile_view', tab='security'))
+
+
+@main_bp.route('/profile/notifications', methods=['POST'])
+@login_required
+def profile_update_notifications():
+    updates = {}
+    for item in NOTIFICATION_CATEGORIES:
+        key = item['key']
+        updates[key] = request.form.get(f'notify_{key}', '')
+    update_notification_settings(current_user.id, updates)
+    flash("Notification preferences updated.", "success")
+    return redirect(url_for('main.profile_view', tab='notifications'))
+
+
+@main_bp.route('/notifications')
+@login_required
+def notifications_view():
+    page = request.args.get('page', 1, type=int)
+    mode = (request.args.get('mode') or 'all').strip().lower()
+    query = Notification.query.filter_by(recipient_id=current_user.id)
+    if mode == 'unread':
+        query = query.filter(Notification.read_at.is_(None))
+    else:
+        mode = 'all'
+    notifications = query.order_by(Notification.created_at.desc()).paginate(page=page, per_page=20, error_out=False)
+    return render_template(
+        'dashboard/notifications.html',
+        notifications=notifications,
+        mode=mode,
+    )
+
+
+@main_bp.route('/api/notifications/recent')
+@login_required
+def api_notifications_recent():
+    rows = Notification.query.filter_by(recipient_id=current_user.id).order_by(Notification.created_at.desc()).limit(10).all()
+    unread_count = Notification.query.filter_by(recipient_id=current_user.id, read_at=None).count()
+    payload = []
+    for row in rows:
+        payload.append({
+            'id': row.id,
+            'title': row.title,
+            'message': row.message,
+            'action_url': row.action_url,
+            'created_at': row.created_at.strftime('%Y-%m-%d %H:%M') if row.created_at else '',
+            'is_read': bool(row.read_at),
+            'category': row.category,
+        })
+    return jsonify({'items': payload, 'unread_count': unread_count})
+
+
+@main_bp.route('/api/notifications/read/<int:notification_id>', methods=['POST'])
+@login_required
+def api_notification_mark_read(notification_id):
+    notification = Notification.query.filter_by(id=notification_id, recipient_id=current_user.id).first_or_404()
+    if notification.read_at is None:
+        notification.read_at = datetime.utcnow()
+        db.session.commit()
+    unread_count = Notification.query.filter_by(recipient_id=current_user.id, read_at=None).count()
+    return jsonify({'status': 'ok', 'unread_count': unread_count})
+
+
+@main_bp.route('/api/notifications/read-all', methods=['POST'])
+@login_required
+def api_notifications_mark_all_read():
+    Notification.query.filter_by(recipient_id=current_user.id, read_at=None).update(
+        {'read_at': datetime.utcnow()},
+        synchronize_session=False
+    )
+    db.session.commit()
+    return jsonify({'status': 'ok', 'unread_count': 0})
 
 @main_bp.route('/departments/add', methods=['POST'])
 @login_required
@@ -3430,6 +4117,83 @@ def activity_logs_view():
         action_options=action_options,
         module_options=module_options
     )
+
+
+@main_bp.route('/admin/email-templates', methods=['GET'])
+@login_required
+def email_templates_view():
+    if current_user.role != 'super_admin':
+        flash("Access Denied.", "danger")
+        return redirect(url_for('main.dashboard'))
+
+    template_keys = get_email_template_keys()
+    selected_key = (request.args.get('key') or '').strip()
+    if not selected_key or selected_key not in template_keys:
+        selected_key = template_keys[0] if template_keys else 'otp_login'
+
+    selected_template = get_email_template_entry(selected_key)
+    branding = get_email_branding()
+    preview_context = {
+        'username': current_user.username,
+        'otp_code': '482913',
+        'ttl_minutes': current_app.config.get('OTP_CODE_TTL_MINUTES', 10),
+        'support_email': branding.get('support_email') or (current_app.config.get('SMTP_FROM_EMAIL') or ''),
+    }
+    preview_subject, preview_text, preview_html = render_email_template(selected_key, preview_context)
+    return render_template(
+        'dashboard/email_templates.html',
+        template_keys=template_keys,
+        selected_key=selected_key,
+        selected_template=selected_template,
+        branding=branding,
+        preview_subject=preview_subject,
+        preview_text=preview_text,
+        preview_html=preview_html,
+    )
+
+
+@main_bp.route('/admin/email-templates/<string:template_key>', methods=['POST'])
+@login_required
+def email_templates_update(template_key):
+    if current_user.role != 'super_admin':
+        flash("Access Denied.", "danger")
+        return redirect(url_for('main.dashboard'))
+
+    subject_template = request.form.get('subject_template', '')
+    text_template = request.form.get('text_template', '')
+    html_template = request.form.get('html_template', '')
+    is_active = (request.form.get('is_active') or '0').strip() == '1'
+    update_email_template(
+        template_key,
+        subject_template=subject_template,
+        text_template=text_template,
+        html_template=html_template,
+        is_active=is_active,
+        updated_by=current_user.id,
+    )
+    update_email_branding({
+        'app_name': request.form.get('brand_app_name', ''),
+        'logo_url': request.form.get('brand_logo_url', ''),
+        'primary_color': request.form.get('brand_primary_color', ''),
+        'footer_text': request.form.get('brand_footer_text', ''),
+        'support_email': request.form.get('brand_support_email', ''),
+    }, updated_by=current_user.id)
+    audit_action('settings.email_template_updated', details={'key': template_key, 'user_id': current_user.id})
+    flash("Email template and branding saved.", "success")
+    return redirect(url_for('main.email_templates_view', key=template_key))
+
+
+@main_bp.route('/admin/email-templates/<string:template_key>/reset', methods=['POST'])
+@login_required
+def email_templates_reset(template_key):
+    if current_user.role != 'super_admin':
+        flash("Access Denied.", "danger")
+        return redirect(url_for('main.dashboard'))
+
+    reset_email_template(template_key)
+    audit_action('settings.email_template_reset', details={'key': template_key, 'user_id': current_user.id})
+    flash("Template reset to default.", "success")
+    return redirect(url_for('main.email_templates_view', key=template_key))
 
 # =======================
 # SURVEYS

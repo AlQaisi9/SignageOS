@@ -11,7 +11,6 @@ env/
 # Environment variables
 .env
 .env.*
-config.py
 
 # Databases
 *.db
@@ -44,3 +43,6 @@ README.md
 *.temp
 *temp_processing/
 *node_modules/
+*test-results/
+package-lock.json
+package.json

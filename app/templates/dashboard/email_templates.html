@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+
+{% block content %}
+<style>
+    .email-template-shell .list-group-item.active {
+        background: #0d6efd;
+        border-color: #0d6efd;
+    }
+    .email-preview-box {
+        border: 1px solid #e9ecef;
+        border-radius: 0.75rem;
+        background: #fff;
+        min-height: 280px;
+        overflow: auto;
+    }
+    .email-vars code {
+        background: #f1f3f5;
+        border-radius: 0.35rem;
+        padding: 0.15rem 0.35rem;
+        font-size: 0.78rem;
+    }
+</style>
+
+<div class="container-fluid email-template-shell">
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-center mb-4 gap-2">
+        <div>
+            <h2 class="fw-bold m-0"><i class="fas fa-envelope-open-text text-primary me-2"></i>Email Templates</h2>
+            <p class="text-muted small m-0">Manage branded HTML/Text templates for OTP and future notifications.</p>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-3">
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-white border-0 pb-2">
+                    <h6 class="fw-bold mb-0">Templates</h6>
+                </div>
+                <div class="list-group list-group-flush">
+                    {% for key in template_keys %}
+                    <a href="{{ url_for('main.email_templates_view', key=key) }}"
+                       class="list-group-item list-group-item-action {{ 'active' if key == selected_key else '' }}">
+                        <div class="fw-semibold">{{ key }}</div>
+                    </a>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="card border-0 shadow-sm mt-3">
+                <div class="card-body">
+                    <h6 class="fw-bold">Variables</h6>
+                    <div class="d-flex flex-wrap gap-2 email-vars">
+                        <code>{app_name}</code>
+                        <code>{username}</code>
+                        <code>{otp_code}</code>
+                        <code>{ttl_minutes}</code>
+                        <code>{footer_text}</code>
+                        <code>{support_email}</code>
+                        <code>{primary_color}</code>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-9">
+            <form action="{{ url_for('main.email_templates_update', template_key=selected_key) }}" method="POST">
+                <div class="card border-0 shadow-sm mb-3">
+                    <div class="card-header bg-white border-0 pb-0 d-flex justify-content-between align-items-center">
+                        <h6 class="fw-bold m-0">Template Editor: {{ selected_key }}</h6>
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="isActiveSwitch" name="is_active" value="1" {{ 'checked' if selected_template.is_active else '' }}>
+                            <label class="form-check-label small" for="isActiveSwitch">Use Custom Template</label>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Subject</label>
+                            <input type="text" name="subject_template" class="form-control" value="{{ selected_template.subject_template }}">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Text Body</label>
+                            <textarea name="text_template" class="form-control" rows="6">{{ selected_template.text_template }}</textarea>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label fw-semibold">HTML Body</label>
+                            <textarea name="html_template" class="form-control font-monospace" rows="8">{{ selected_template.html_template }}</textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card border-0 shadow-sm mb-3">
+                    <div class="card-header bg-white border-0 pb-0">
+                        <h6 class="fw-bold m-0">Branding</h6>
+                    </div>
+                    <div class="card-body">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">App Name</label>
+                                <input type="text" name="brand_app_name" class="form-control" value="{{ branding.app_name }}">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Support Email</label>
+                                <input type="email" name="brand_support_email" class="form-control" value="{{ branding.support_email }}">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Primary Color</label>
+                                <input type="text" name="brand_primary_color" class="form-control" value="{{ branding.primary_color }}" placeholder="#0d6efd">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Logo URL</label>
+                                <input type="url" name="brand_logo_url" class="form-control" value="{{ branding.logo_url }}">
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label fw-semibold">Footer Text</label>
+                                <input type="text" name="brand_footer_text" class="form-control" value="{{ branding.footer_text }}">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="d-flex gap-2 mb-4">
+                    <button class="btn btn-primary fw-bold"><i class="fas fa-save me-2"></i>Save Template</button>
+                    <a class="btn btn-outline-secondary" href="{{ url_for('main.email_templates_view', key=selected_key) }}">Discard</a>
+                </div>
+            </form>
+            <form action="{{ url_for('main.email_templates_reset', template_key=selected_key) }}" method="POST" class="mb-4">
+                <button class="btn btn-outline-secondary" type="submit">Reset to Default</button>
+            </form>
+
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-white border-0 pb-2">
+                    <h6 class="fw-bold mb-0">Live Preview</h6>
+                </div>
+                <div class="card-body">
+                    <p class="small text-muted mb-2"><strong>Subject:</strong> {{ preview_subject }}</p>
+                    <div class="row g-3">
+                        <div class="col-lg-6">
+                            <label class="form-label small fw-bold text-uppercase text-muted">Text</label>
+                            <div class="email-preview-box p-3 bg-light">
+                                <pre class="small mb-0" style="white-space: pre-wrap;">{{ preview_text }}</pre>
+                            </div>
+                        </div>
+                        <div class="col-lg-6">
+                            <label class="form-label small fw-bold text-uppercase text-muted">HTML</label>
+                            <div class="email-preview-box p-3">
+                                {{ preview_html|safe }}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
