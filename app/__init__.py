@@ -22,26 +22,50 @@ login_manager = LoginManager()
 def _ensure_legacy_schema_compat():
     """
     Backfill columns that were added after initial table creation.
-    This keeps existing SQLite installs bootable without a manual migration step.
+    This keeps existing installs bootable without requiring immediate manual migrations
+    for additive columns.
     """
     engine = db.engine
-    if engine.dialect.name != 'sqlite':
+    dialect = engine.dialect.name
+    if dialect not in {'sqlite', 'postgresql'}:
         return
 
     def _table_exists(table_name):
+        if dialect == 'sqlite':
+            return db.session.execute(
+                text(f"SELECT name FROM sqlite_master WHERE type='table' AND name='{table_name}'")
+            ).first()
+        # PostgreSQL
         return db.session.execute(
-            text(f"SELECT name FROM sqlite_master WHERE type='table' AND name='{table_name}'")
+            text("""
+                SELECT table_name
+                FROM information_schema.tables
+                WHERE table_schema = current_schema() AND table_name = :table_name
+            """),
+            {'table_name': table_name}
         ).first()
 
     def _column_names(table_name):
-        cols = db.session.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
-        return {row[1] for row in cols}
+        if dialect == 'sqlite':
+            cols = db.session.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
+            return {row[1] for row in cols}
+        # PostgreSQL
+        cols = db.session.execute(
+            text("""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = :table_name
+            """),
+            {'table_name': table_name}
+        ).fetchall()
+        return {row[0] for row in cols}
 
     # Existing compatibility: moderation payload column.
     if _table_exists('moderation_item'):
         moderation_cols = _column_names('moderation_item')
         if 'payload_json' not in moderation_cols:
-            db.session.execute(text("ALTER TABLE moderation_item ADD COLUMN payload_json JSON"))
+            payload_type = "JSONB" if dialect == 'postgresql' else "JSON"
+            db.session.execute(text(f"ALTER TABLE moderation_item ADD COLUMN payload_json {payload_type}"))
             db.session.commit()
 
     # Additive columns introduced after initial schema bootstrapping.
