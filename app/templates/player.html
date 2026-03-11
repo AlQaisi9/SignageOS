@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">
     <title>SignageOS - Enterprise Player</title>
     <style>
         /* Base Reset */
@@ -131,19 +132,22 @@
     
     <div id="ticker-bar"><div class="ticker-content" id="ticker-text"></div></div>
 
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         const SCREEN_ID = {{ screen_id | tojson }};
+        const SCREEN_TOKEN = {{ screen_token | default('') | tojson }};
+        const PREVIEW_MODE = {{ preview_mode | default(false) | tojson }};
         
         // Dynamic API Endpoint
         // If 'api_url' is passed (Preview Mode), use it. 
         // Otherwise, construct the standard Screen Sync URL.
-        const API_ENDPOINT = "{{ api_url if api_url else url_for('main.api_sync', screen_identifier=screen_id) }}";
+        const API_ENDPOINT = {{ (api_url if api_url else url_for('main.api_sync', screen_identifier=screen_id, token=screen_token|default(''))) | tojson }};
 
     </script>
 
     
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.js"></script>
-    <script src="{{ url_for('static', filename='js/player.js') }}"></script>
+    <script nonce="{{ csp_nonce() }}" src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.js"></script>
+    <script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/player.js') }}?v=20260310c"></script>
 </body>
 </html>
+

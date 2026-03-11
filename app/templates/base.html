@@ -36,6 +36,10 @@
                 <i class="fas fa-list"></i> <span class="sidebar-text">Playlists</span>
             </a>
 
+            <a href="{{ url_for('main.music_sequences_view') }}" class="nav-link {{ 'active' if request.endpoint in ['main.music_sequences_view', 'main.manage_music_sequence'] else '' }}">
+                <i class="fas fa-music"></i> <span class="sidebar-text">Audio Sequences</span>
+            </a>
+
             <a href="{{ url_for('main.templates_view') }}" class="nav-link {{ 'active' if request.endpoint in ['main.templates_view', 'main.edit_template'] else '' }}">
                 <i class="fas fa-object-ungroup"></i> <span class="sidebar-text">Templates</span>
             </a>
@@ -98,7 +102,7 @@
                     <div class="overflow-hidden ms-2 sidebar-text">
                         <div class="text-white fw-bold text-truncate small">{{ current_user.username }}</div>
                         <div class="text-white text-opacity-50 small text-truncate" style="font-size: 0.65rem;">
-                            {{ current_user.role|replace('_', ' ')|title }}
+                            {{ current_user.role|replace('uploader', 'contributor')|replace('_', ' ')|title }}
                         </div>
                     </div>
                 </div>
@@ -131,10 +135,10 @@
     {% include 'modals/global_media_library.html' %}
     {% endif %}
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.js"></script>
+    <script nonce="{{ csp_nonce() }}" src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script nonce="{{ csp_nonce() }}" src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.js"></script>
     {% if current_user.is_authenticated %}
-    <script>
+    <script nonce="{{ csp_nonce() }}">
     (function() {
         const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
         if (!csrfToken) return;
@@ -167,7 +171,19 @@
     })();
     </script>
     {% endif %}
-    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
-    <script src="{{ url_for('static', filename='js/global_media_library.js') }}"></script>
+    <script nonce="{{ csp_nonce() }}">
+    (function() {
+        document.querySelectorAll('a[target="_blank"]').forEach((link) => {
+            const rel = (link.getAttribute('rel') || '').split(/\s+/).filter(Boolean);
+            if (!rel.includes('noopener')) rel.push('noopener');
+            if (!rel.includes('noreferrer')) rel.push('noreferrer');
+            link.setAttribute('rel', rel.join(' '));
+        });
+    })();
+    </script>
+    <script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/csp_event_bridge.js') }}"></script>
+    <script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/global_media_library.js') }}"></script>
 </body>
 </html>
+

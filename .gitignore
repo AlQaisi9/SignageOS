@@ -42,3 +42,5 @@ README.md
 # Temporary files
 *.tmp
 *.temp
+*temp_processing/
+*node_modules/

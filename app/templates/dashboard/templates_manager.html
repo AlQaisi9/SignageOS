@@ -60,8 +60,8 @@
             </form>
 
             <div class="btn-group btn-group-sm mobile-w-100 d-flex" role="group">
-                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
-                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" data-csp-onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnList" data-csp-onclick="switchView('list')"><i class="fas fa-list"></i></button>
             </div>
         </div>
     </div>
@@ -88,7 +88,7 @@
                                 </li>
                                 <li><hr class="dropdown-divider"></li>
                                 <li>
-                                    <form action="{{ url_for('main.delete_template', id=t.id) }}" method="POST" onsubmit="return confirm('Delete template permanently?');">
+                                    <form action="{{ url_for('main.delete_template', id=t.id) }}" method="POST" data-csp-onsubmit="return confirm('Delete template permanently?');">
                                         <button class="dropdown-item py-2 text-danger"><i class="fas fa-trash-alt me-2"></i>Delete</button>
                                     </form>
                                 </li>
@@ -146,7 +146,7 @@
                             <form action="{{ url_for('main.duplicate_template', id=t.id) }}" method="POST" class="d-inline">
                                 <button class="btn btn-sm btn-outline-secondary me-1" title="Duplicate"><i class="fas fa-copy"></i></button>
                             </form>
-                            <form action="{{ url_for('main.delete_template', id=t.id) }}" method="POST" class="d-inline" onsubmit="return confirm('Delete template permanently?');">
+                            <form action="{{ url_for('main.delete_template', id=t.id) }}" method="POST" class="d-inline" data-csp-onsubmit="return confirm('Delete template permanently?');">
                                 <button class="btn btn-sm btn-outline-danger" title="Delete"><i class="fas fa-trash-alt"></i></button>
                             </form>
                         </td>
@@ -205,7 +205,7 @@
         </form>
     </div>
 </div>
-<script>
+<script nonce="{{ csp_nonce() }}">
     function switchView(view) {
         const grid = document.getElementById('gridView');
         const list = document.getElementById('listView');
@@ -236,3 +236,5 @@
     });
 </script>
 {% endblock %}
+
+

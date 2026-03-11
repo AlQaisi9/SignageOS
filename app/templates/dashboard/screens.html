@@ -9,10 +9,10 @@
         </div>
 
         <div class="d-flex flex-column flex-md-row gap-2 w-100 w-md-auto justify-content-end">
-            <button class="btn btn-outline-warning mobile-w-100 text-nowrap" onclick="identifyAllScreens()">
+            <button class="btn btn-outline-warning mobile-w-100 text-nowrap" data-csp-onclick="identifyAllScreens()">
                 <i class="fas fa-fingerprint"></i> Identify All
             </button>
-            <button class="btn btn-outline-primary mobile-w-100 text-nowrap" onclick="location.reload()">
+            <button class="btn btn-outline-primary mobile-w-100 text-nowrap" data-csp-onclick="location.reload()">
                 <i class="fas fa-sync-alt"></i> Refresh Status
             </button>
             <button class="btn btn-primary shadow-sm mobile-w-100 text-nowrap" data-bs-toggle="modal" data-bs-target="#addScreenModal">
@@ -71,8 +71,8 @@
             </form>
             
             <div class="btn-group btn-group-sm mobile-w-100 d-flex" role="group">
-                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
-                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" data-csp-onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnList" data-csp-onclick="switchView('list')"><i class="fas fa-list"></i></button>
             </div>
         </div>
     </div>
@@ -118,17 +118,23 @@
                                    data-group="{{ s.group_id }}"
                                    data-global-volume="{{ s.volume if s.volume is defined else 100 }}"
                                    data-volume-override="{{ s.volume_override }}"
+                                   data-music-sequence-id="{{ s.music_sequence_id or '' }}"
                                    data-resolution="{{ s.resolution or '1920x1080' }}"
                                    data-layout='{{ s.layout_config|tojson|safe }}'
                                    data-zones='{{ s.zone_map|tojson|safe }}'
-                                   onclick="openManageModal(this)">
+                                   data-csp-onclick="openManageModal(this)">
                                     <i class="fas fa-cog me-2 text-primary"></i>Layout Editor
                                 </a>
                             </li>
-                            <li><a class="dropdown-item py-2" href="{{ url_for('main.player', screen_identifier=s.slug) }}" target="_blank"><i class="fas fa-external-link-alt me-2 text-info"></i>Open Player</a></li>
+                            <li><a class="dropdown-item py-2" href="{{ player_url_for_screen(s) }}" target="_blank"><i class="fas fa-external-link-alt me-2 text-info"></i>Open Player</a></li>
+                            <li>
+                                <button type="button" class="dropdown-item py-2" data-csp-onclick="copyToClipboard('{{ player_url_for_screen(s, external=True) }}')">
+                                    <i class="fas fa-link me-2 text-secondary"></i>Copy URL
+                                </button>
+                            </li>
                             <li><hr class="dropdown-divider"></li>
                             <li>
-                                <form action="{{ url_for('main.delete_screen', id=s.id) }}" method="POST" onsubmit="return confirm('Remove this screen?');">
+                                <form action="{{ url_for('main.delete_screen', id=s.id) }}" method="POST" data-csp-onsubmit="return confirm('Remove this screen?');">
                                     <button class="dropdown-item text-danger py-2"><i class="fas fa-trash-alt me-2"></i>Remove</button>
                                 </form>
                             </li>
@@ -143,10 +149,11 @@
                      data-group="{{ s.group_id }}"
                      data-global-volume="{{ s.volume if s.volume is defined else 100 }}"
                      data-volume-override="{{ s.volume_override }}"
+                     data-music-sequence-id="{{ s.music_sequence_id or '' }}"
                      data-resolution="{{ s.resolution or '1920x1080' }}"
                      data-layout='{{ s.layout_config|tojson|safe }}'
                      data-zones='{{ s.zone_map|tojson|safe }}'
-                     onclick="openManageModal(this)">
+                     data-csp-onclick="openManageModal(this)">
                     
                     <div class="position-relative d-inline-block">
                         <i data-screen-device-icon="{{ s.id }}" class="fas fa-desktop fa-4x {{ 'text-success' if s.is_online else 'text-muted opacity-25' }}"></i>
@@ -229,6 +236,7 @@
                         <td class="text-end">
                             <button class="btn btn-sm btn-outline-secondary me-1" 
                                     data-id="{{ s.id }}" 
+                                    data-action="{{ url_for('main.update_screen_details', id=s.id) }}"
                                     data-name="{{ s.name }}" 
                                     data-group="{{ s.group_id }}" 
                                     data-resolution="{{ s.resolution or '1920x1080' }}" 
@@ -236,7 +244,8 @@
                                     data-zones='{{ s.zone_map|tojson|safe }}'
                                     data-global-volume="{{ s.volume if s.volume is defined else 100 }}"
                                     data-volume-override="{{ s.volume_override }}"
-                                    onclick="openManageModal(this)">
+                                    data-music-sequence-id="{{ s.music_sequence_id or '' }}"
+                                    data-csp-onclick="openManageModal(this)">
                                 <i class="fas fa-cog"></i>
                             </button>
                         </td>
@@ -320,9 +329,32 @@
     {% include 'modals/layout_designer.html' %}
 {% endwith %}
 
-<script src="{{ url_for('static', filename='js/layout-designer.js') }}"></script>
+<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/layout-designer.js') }}"></script>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
+    function copyToClipboard(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(text)
+                .then(() => {})
+                .catch(() => alert('Could not copy URL'));
+            return;
+        }
+        const tmp = document.createElement('textarea');
+        tmp.value = text;
+        tmp.style.position = 'fixed';
+        tmp.style.left = '-9999px';
+        document.body.appendChild(tmp);
+        tmp.focus();
+        tmp.select();
+        try {
+            document.execCommand('copy');
+        } catch (e) {
+            alert('Could not copy URL');
+        } finally {
+            document.body.removeChild(tmp);
+        }
+    }
+
     function switchView(view) {
         const grid = document.getElementById('gridView');
         const list = document.getElementById('listView');
@@ -459,3 +491,5 @@
     })();
 </script>
 {% endblock %}
+
+

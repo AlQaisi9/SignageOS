@@ -97,7 +97,8 @@
             this.viewMode = 'grid';
             if (this.searchInput) this.searchInput.value = '';
 
-            this.title.innerHTML = `<i class="fas fa-images text-primary me-2"></i>${this.options.title}`;
+            const safeTitle = this.escapeHtml(this.options.title || 'Media Library');
+            this.title.innerHTML = `<i class="fas fa-images text-primary me-2"></i>${safeTitle}`;
             this.newFolderBtn.classList.toggle('d-none', !this.options.allowCreateFolder);
             this.uploadBtn.classList.toggle('d-none', !this.options.allowUpload);
             this.fileInput.setAttribute('accept', this.options.accept || '');
@@ -132,9 +133,11 @@
                 this.parentId = data.parent_id;
                 this.backBtn.classList.toggle('d-none', !(this.currentFolderId || this.query));
                 this.pathCrumb?.classList.toggle('d-none', !(this.currentFolderId || this.query));
+                const safeQuery = this.escapeHtml(this.query);
+                const safeFolderName = this.escapeHtml(data.current_folder_name || 'Root');
                 this.pathPill.innerHTML = this.query
-                    ? `<i class="fas fa-search me-1"></i> "${this.query}"`
-                    : `<i class="fas fa-folder-open me-1"></i> ${data.current_folder_name}`;
+                    ? `<i class="fas fa-search me-1"></i> "${safeQuery}"`
+                    : `<i class="fas fa-folder-open me-1"></i> ${safeFolderName}`;
 
                 this.renderFolders(data.folders || []);
                 this.renderMedia(data.media || []);
@@ -277,11 +280,14 @@
                 const mediaName = this.escapeHtml(m.name);
                 const mediaType = this.escapeHtml((m.type || '').toUpperCase());
                 const mediaUser = this.escapeHtml(m.user || 'System');
-                const youtubeId = m.type === 'youtube' ? (m.url || '').split('/').pop() : '';
+                const mediaUrl = this.escapeAttr(m.url || '');
+                const youtubeId = m.type === 'youtube' ? this.escapeAttr((m.url || '').split('/').pop()) : '';
                 const thumb = m.type === 'image'
-                    ? `<img src="${m.url}" class="media-cover">`
+                    ? `<img src="${mediaUrl}" class="media-cover">`
                     : m.type === 'video'
-                        ? `<video src="${m.url}#t=0.5" class="w-100 h-100 media-cover" preload="metadata"></video>`
+                        ? `<video src="${mediaUrl}#t=0.5" class="w-100 h-100 media-cover" preload="metadata"></video>`
+                        : m.type === 'audio'
+                            ? `<div class="d-flex align-items-center justify-content-center h-100 bg-white text-primary"><i class="fas fa-file-audio fa-3x"></i></div>`
                         : m.type === 'youtube'
                             ? `<img src="https://img.youtube.com/vi/${youtubeId}/mqdefault.jpg" class="media-cover">`
                             : `<div class="d-flex align-items-center justify-content-center h-100 text-muted"><i class="fas fa-file-alt fa-3x"></i></div>`;
@@ -318,9 +324,10 @@
             folders.forEach((f) => {
                 const tr = document.createElement('tr');
                 tr.className = 'cursor-pointer';
+                const folderName = this.escapeHtml(f.name || '');
                 tr.innerHTML = `
                     <td><i class="fas fa-folder text-warning fa-lg"></i></td>
-                    <td><strong>${f.name}</strong></td>
+                    <td><strong>${folderName}</strong></td>
                     <td class="d-none d-md-table-cell">-</td>
                     <td class="d-none d-md-table-cell">-</td>
                     <td class="text-end">-</td>
@@ -334,8 +341,11 @@
                 const mediaName = this.escapeHtml(m.name);
                 const mediaUser = this.escapeHtml(m.user || '-');
                 const mediaDate = this.escapeHtml(m.date || '-');
+                const mediaUrl = this.escapeAttr(m.url || '');
                 const thumb = m.type === 'image'
-                    ? `<img src="${m.url}" style="width: 60px; height: 40px; object-fit: cover;" class="rounded border">`
+                    ? `<img src="${mediaUrl}" style="width: 60px; height: 40px; object-fit: cover;" class="rounded border">`
+                    : m.type === 'audio'
+                        ? `<div class="d-flex align-items-center justify-content-center rounded border bg-white" style="width: 60px; height: 40px;"><i class="fas fa-file-audio text-primary"></i></div>`
                     : `<i class="fas fa-file-alt text-muted"></i>`;
                 tr.innerHTML = `
                     <td>${thumb}</td>
@@ -408,6 +418,10 @@
                 .replaceAll('>', '&gt;')
                 .replaceAll('"', '&quot;')
                 .replaceAll("'", '&#39;');
+        }
+
+        escapeAttr(value) {
+            return this.escapeHtml(value).replaceAll('`', '&#96;');
         }
     }
 

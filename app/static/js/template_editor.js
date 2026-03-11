@@ -39,6 +39,19 @@ let validationIssuesCache = [];
 let pendingSaveAction = null;
 const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
 
+function escapeHtml(value) {
+    return String(value || '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+}
+
+function escapeAttr(value) {
+    return escapeHtml(value).replaceAll('`', '&#96;');
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     initUI();
     initCanvas();
@@ -315,11 +328,12 @@ function renderLayersPanel() {
                 const hiddenCls = obj.visible === false ? 'text-decoration-line-through text-muted' : '';
                 const lockIcon = obj.selectable === false ? 'fa-lock' : 'fa-lock-open';
                 const visIcon = obj.visible === false ? 'fa-eye-slash text-secondary' : 'fa-eye';
+                const safeLayerName = escapeHtml(meta.name || 'Layer');
 
                 li.className = `list-group-item d-flex justify-content-between align-items-center px-2 py-2 border-bottom layer-item ${isActive ? 'active-layer fw-bold' : ''}`;
                 li.innerHTML = `
                     <div class="text-truncate flex-grow-1 cursor-pointer ${hiddenCls}" onclick="selectLayer(${actualIdx})">
-                        <i class="fas ${meta.icon} me-2 ${isActive ? 'text-primary' : 'text-muted'}"></i> ${meta.name}
+                        <i class="fas ${meta.icon} me-2 ${isActive ? 'text-primary' : 'text-muted'}"></i> ${safeLayerName}
                     </div>
                     <div class="btn-group btn-group-sm ms-2 flex-shrink-0">
                         <button class="btn btn-sm btn-light border-0 py-0 px-1 text-danger" onclick="deleteLayerByIndex(${actualIdx})" title="Delete Layer"><i class="fas fa-trash-alt"></i></button>
@@ -472,12 +486,18 @@ function openValidationModal(issues, onSaveAnyway) {
     const list = document.getElementById('validationIssuesList');
     if (!list) return;
 
-    list.innerHTML = validationIssuesCache.map((issue, idx) => `
-        <div class="list-group-item d-flex justify-content-between align-items-center">
-            <div class="text-${issue.level}"><i class="fas fa-exclamation-triangle me-2"></i>${issue.text}</div>
-            <button class="btn btn-sm btn-outline-primary" onclick="applySingleValidationFix(${idx})">Fix</button>
-        </div>
-    `).join('');
+    list.innerHTML = validationIssuesCache.map((issue, idx) => {
+        const safeLevel = ['danger', 'warning', 'info', 'success', 'secondary', 'primary'].includes(issue.level)
+            ? issue.level
+            : 'warning';
+        const safeText = escapeHtml(issue.text || 'Validation issue');
+        return `
+            <div class="list-group-item d-flex justify-content-between align-items-center">
+                <div class="text-${safeLevel}"><i class="fas fa-exclamation-triangle me-2"></i>${safeText}</div>
+                <button class="btn btn-sm btn-outline-primary" onclick="applySingleValidationFix(${idx})">Fix</button>
+            </div>
+        `;
+    }).join('');
 
     new bootstrap.Modal(document.getElementById('templateValidationModal')).show();
 }
@@ -555,7 +575,9 @@ async function browseModalFolder(folderId, query = '') {
             backBtn.classList.remove('d-none');
             const pill = document.getElementById('modalFolderPill');
             pill.parentElement.classList.remove('d-none');
-            pill.innerHTML = query ? `<i class="fas fa-search me-1"></i> "${query}"` : `<i class="fas fa-folder-open me-1"></i> ${data.current_folder_name}`;
+            const safeQuery = escapeHtml(query);
+            const safeFolderName = escapeHtml(data.current_folder_name || 'Root');
+            pill.innerHTML = query ? `<i class="fas fa-search me-1"></i> "${safeQuery}"` : `<i class="fas fa-folder-open me-1"></i> ${safeFolderName}`;
         } else {
             backBtn.classList.add('d-none');
             document.getElementById('modalFolderPill').parentElement.classList.add('d-none');
@@ -577,24 +599,29 @@ function renderModalGrid(folders, images) {
     folders.forEach(f => {
         const col = document.createElement('div');
         col.className = 'col-6 col-md-4 col-lg-3 col-xl-2';
+        const folderName = escapeHtml(f.name || '');
         col.innerHTML = `
-            <div class="card h-100 border-0 shadow-sm folder-card cursor-pointer" onclick="browseModalFolder(${f.id})">
+            <div class="card h-100 border-0 shadow-sm folder-card cursor-pointer">
                 <div class="bg-light border-bottom rounded-top d-flex align-items-center justify-content-center py-4"><i class="fas fa-folder fa-3x text-warning"></i></div>
-                <div class="card-body p-2 text-center"><h6 class="small fw-bold mb-0 text-truncate">${f.name}</h6></div>
+                <div class="card-body p-2 text-center"><h6 class="small fw-bold mb-0 text-truncate">${folderName}</h6></div>
             </div>`;
+        col.querySelector('.folder-card')?.addEventListener('click', () => browseModalFolder(f.id));
         folderGrid.appendChild(col);
     });
 
     images.forEach(img => {
         const col = document.createElement('div');
         col.className = 'col-6 col-md-4 col-lg-3 col-xl-2';
+        const imageName = escapeHtml(img.name || '');
+        const imageUrl = escapeAttr(img.url || '');
         col.innerHTML = `
-            <div class="card h-100 border-0 shadow-sm selection-card cursor-pointer" onclick="addImage('${img.url}')">
+            <div class="card h-100 border-0 shadow-sm selection-card cursor-pointer">
                 <div class="ratio ratio-16x9 bg-light border-bottom rounded-top overflow-hidden">
-                    <img src="${img.url}" class="media-cover" style="object-fit: cover; width: 100%; height: 100%;">
+                    <img src="${imageUrl}" class="media-cover" style="object-fit: cover; width: 100%; height: 100%;">
                 </div>
-                <div class="card-body p-2 bg-white text-center"><div class="small fw-bold text-truncate">${img.name}</div></div>
+                <div class="card-body p-2 bg-white text-center"><div class="small fw-bold text-truncate">${imageName}</div></div>
             </div>`;
+        col.querySelector('.selection-card')?.addEventListener('click', () => addImage(img.url));
         mediaGrid.appendChild(col);
     });
 }
@@ -602,20 +629,37 @@ function renderModalGrid(folders, images) {
 function renderModalList(folders, images) {
     const tbody = document.getElementById('modalMediaListBody');
     const emptyState = document.getElementById('modalEmptyState');
-    let html = '';
+    tbody.innerHTML = '';
+
     folders.forEach(f => {
-        html += `<tr class="cursor-pointer" onclick="browseModalFolder(${f.id})">
+        const tr = document.createElement('tr');
+        tr.className = 'cursor-pointer';
+        const folderName = escapeHtml(f.name || '');
+        tr.innerHTML = `
             <td><i class="fas fa-folder text-warning fa-lg"></i></td>
-            <td><strong>${f.name}</strong></td><td class="d-none d-md-table-cell">-</td><td class="text-end">-</td></tr>`;
+            <td><strong>${folderName}</strong></td>
+            <td class="d-none d-md-table-cell">-</td>
+            <td class="text-end">-</td>`;
+        tr.addEventListener('click', () => browseModalFolder(f.id));
+        tbody.appendChild(tr);
     });
+
     images.forEach(img => {
-        html += `<tr class="cursor-pointer" onclick="addImage('${img.url}')">
-            <td><img src="${img.url}" style="width: 40px; height: 40px; object-fit: cover;" class="rounded border"></td>
-            <td><div class="text-truncate" style="max-width: 200px;">${img.name}</div></td>
-            <td class="d-none d-md-table-cell"><span class="badge bg-light text-dark border">${img.user || '-'}</span></td>
-            <td class="text-end text-muted small">${img.date || '-'}</td></tr>`;
+        const tr = document.createElement('tr');
+        tr.className = 'cursor-pointer';
+        const imageUrl = escapeAttr(img.url || '');
+        const imageName = escapeHtml(img.name || '');
+        const imageUser = escapeHtml(img.user || '-');
+        const imageDate = escapeHtml(img.date || '-');
+        tr.innerHTML = `
+            <td><img src="${imageUrl}" style="width: 40px; height: 40px; object-fit: cover;" class="rounded border"></td>
+            <td><div class="text-truncate" style="max-width: 200px;">${imageName}</div></td>
+            <td class="d-none d-md-table-cell"><span class="badge bg-light text-dark border">${imageUser}</span></td>
+            <td class="text-end text-muted small">${imageDate}</td>`;
+        tr.addEventListener('click', () => addImage(img.url));
+        tbody.appendChild(tr);
     });
-    tbody.innerHTML = html;
+
     if (emptyState) emptyState.classList.toggle('d-none', (folders.length + images.length) > 0);
 }
 

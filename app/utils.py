@@ -1,5 +1,7 @@
 import os
 import uuid
+import hmac
+import hashlib
 import filetype # <--- NEW IMPORT
 from werkzeug.utils import secure_filename
 from flask import current_app
@@ -21,6 +23,48 @@ ALLOWED_MIMES = {
     'application/x-font-ttf': 'font',
     'application/x-font-opentype': 'font'
 }
+
+
+def _token_secret():
+    secret = current_app.config.get('SECRET_KEY', '')
+    if not isinstance(secret, str):
+        secret = str(secret or '')
+    return secret.encode('utf-8')
+
+
+def build_signed_token(scope, value):
+    """Build deterministic HMAC token for public player/template links."""
+    raw = f"{scope}:{value}".encode('utf-8')
+    return hmac.new(_token_secret(), raw, hashlib.sha256).hexdigest()
+
+
+def secure_compare(value_a, value_b):
+    if value_a is None or value_b is None:
+        return False
+    return hmac.compare_digest(str(value_a), str(value_b))
+
+
+def build_screen_access_token(screen):
+    if not screen:
+        return ''
+    return build_signed_token('screen', f"{screen.id}:{screen.slug}")
+
+
+def is_valid_screen_access_token(screen, provided_token):
+    expected = build_screen_access_token(screen)
+    return bool(expected) and secure_compare(expected, provided_token)
+
+
+def build_template_access_token(template_or_id):
+    template_id = getattr(template_or_id, 'id', template_or_id)
+    if template_id in (None, ''):
+        return ''
+    return build_signed_token('template', str(template_id))
+
+
+def is_valid_template_access_token(template_or_id, provided_token):
+    expected = build_template_access_token(template_or_id)
+    return bool(expected) and secure_compare(expected, provided_token)
 
 def process_upload(file_storage):
     """

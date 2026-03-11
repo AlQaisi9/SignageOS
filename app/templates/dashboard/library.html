@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
-<script>
+<script nonce="{{ csp_nonce() }}">
     // 1. Pass the CURRENT FOLDER ID to JS (so uploads know where they are going)
     window.currentFolderId = {{ current_folder.id if current_folder else 'null' }};
 
@@ -136,10 +136,10 @@
                     </span>
                     
                     <div class="btn-group shadow-sm me-2">
-                        <button type="button" class="btn btn-light btn-sm border fw-bold text-dark" onclick="openMoveModal()" title="Move to Folder">
+                        <button type="button" class="btn btn-light btn-sm border fw-bold text-dark" data-csp-onclick="openMoveModal()" title="Move to Folder">
                             <i class="fas fa-folder-open text-warning me-1"></i> <span class="d-none d-sm-inline">Move</span>
                         </button>
-                        <button type="button" class="btn btn-danger btn-sm fw-bold" onclick="submitBulkDelete()" title="Delete Selected">
+                        <button type="button" class="btn btn-danger btn-sm fw-bold" data-csp-onclick="submitBulkDelete()" title="Delete Selected">
                             <i class="fas fa-trash-alt me-1"></i> <span class="d-none d-sm-inline">Delete</span>
                         </button>
                     </div>
@@ -158,8 +158,8 @@
                 </form>
 
                 <div class="btn-group btn-group-sm shadow-sm ms-2" role="group">
-                    <button type="button" class="btn btn-secondary" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
-                    <button type="button" class="btn btn-light border" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+                    <button type="button" class="btn btn-secondary" id="btnGrid" data-csp-onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                    <button type="button" class="btn btn-light border" id="btnList" data-csp-onclick="switchView('list')"><i class="fas fa-list"></i></button>
                 </div>
             </div>
         </div>
@@ -191,12 +191,12 @@
 
                         <div class="d-flex gap-1">
                             <button class="btn btn-light btn-sm border p-1 btn-icon-square-sm" 
-                                    onclick="event.preventDefault(); openRenameFolderModal({{ folder.id }}, '{{ folder.name }}')">
+                                    data-csp-onclick="event.preventDefault(); openRenameFolderModal({{ folder.id }}, '{{ folder.name }}')">
                                 <i class="fas fa-pen fa-xs text-muted"></i>
                             </button>
                             
                             <form action="{{ url_for('main.delete_folder', id=folder.id) }}" method="POST" 
-                                  onsubmit="event.stopPropagation(); return confirm('⚠️ Delete folder and ALL contents?');">
+                                  data-csp-onsubmit="event.stopPropagation(); return confirm('⚠️ Delete folder and ALL contents?');">
                                 <button class="btn btn-light btn-sm border p-1 text-danger btn-icon-square-sm">
                                     <i class="fas fa-trash-alt fa-xs"></i>
                                 </button>
@@ -214,7 +214,7 @@
     {% if not folders and not media %}
     <div class="row justify-content-center my-5">
         <div class="col-md-8 col-lg-6">
-            <div class="empty-state-box text-center p-5 cursor-pointer" onclick="new bootstrap.Modal(document.getElementById('uploadModal')).show()">
+            <div class="empty-state-box text-center p-5 cursor-pointer" data-csp-onclick="new bootstrap.Modal(document.getElementById('uploadModal')).show()">
                 <div class="empty-icon-circle text-primary">
                     <i class="fas fa-cloud-upload-alt fa-3x"></i>
                 </div>
@@ -229,15 +229,15 @@
                 
                 {% if not search_query %}
                 <div class="d-flex justify-content-center gap-2">
-                    <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#uploadModal" onclick="event.stopPropagation()">
+                    <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#uploadModal" data-csp-onclick="event.stopPropagation()">
                         <i class="fas fa-plus me-2"></i>Add Content
                     </button>
-                    <button class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#newFolderModal" onclick="event.stopPropagation()">
+                    <button class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#newFolderModal" data-csp-onclick="event.stopPropagation()">
                         <i class="fas fa-folder-plus me-2"></i>New Folder
                     </button>
                 </div>
                 {% else %}
-                    <a href="{{ url_for('main.library') }}" class="btn btn-secondary" onclick="event.stopPropagation()">Clear Search</a>
+                    <a href="{{ url_for('main.library') }}" class="btn btn-secondary" data-csp-onclick="event.stopPropagation()">Clear Search</a>
                 {% endif %}
             </div>
         </div>
@@ -249,20 +249,28 @@
             <div class="col-6 col-md-4 col-lg-3 col-xl-2">
                 <div class="card h-100 border-0 shadow-sm position-relative selection-card" 
                      id="card-{{ item.id }}" 
-                     onclick="toggleSelect({{ item.id }})">
+                     data-csp-onclick="toggleSelect({{ item.id }})">
 
                     <div class="position-absolute top-0 start-0 p-2 z-3">
                         <input type="checkbox" class="form-check-input shadow-sm grid-checkbox visual-checkbox" id="chk-grid-{{ item.id }}" disabled>
                     </div>
 
                     <div class="ratio ratio-16x9 bg-light border-bottom rounded-top overflow-hidden preview-trigger"
-                         onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'template', 'youtube', 'qr']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
+                         data-csp-onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'template', 'youtube', 'qr']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
 
                         {% if item.file_type == 'image' %}
                             <img src="{{ r2_domain }}/{{ item.filename }}" class="media-cover">
                         {% elif item.file_type == 'video' %}
                             <video src="{{ r2_domain }}/{{ item.filename }}#t=0.5" class="w-100 h-100 media-cover"></video>
                             <div class="media-badge-wrapper"><div class="media-badge-box badge-video shadow-sm"><i class="fas fa-video"></i></div></div>
+                        {% elif item.file_type == 'audio' %}
+                            <canvas
+                                class="audio-wave-canvas library-audio-wave library-audio-wave-grid"
+                                data-wave-url="{{ r2_domain }}/{{ item.filename }}"
+                                data-wave-height="88"
+                                data-wave-fill="true"
+                                height="88"></canvas>
+                            <div class="media-badge-wrapper"><div class="media-badge-box shadow-sm bg-primary text-white"><i class="fas fa-music"></i></div></div>
                         {% elif item.file_type == 'youtube' %}
                             <img src="https://img.youtube.com/vi/{{ item.filename }}/mqdefault.jpg" class="media-cover">
                             <div class="media-badge-wrapper"><div class="media-badge-box badge-youtube shadow-sm"><i class="fab fa-youtube"></i></div></div>
@@ -296,12 +304,12 @@
 
                             <div class="d-flex gap-1">
                                 <button class="btn btn-light btn-sm border p-1 btn-icon-square-sm" 
-                                        onclick="openRenameModal(event, {{ item.id }}, '{{ item.name }}', '{{ item.file_type }}', '{{ item.filename }}')">
+                                        data-csp-onclick="openRenameModal(event, {{ item.id }}, '{{ item.name }}', '{{ item.file_type }}', '{{ item.filename }}')">
                                     <i class="fas fa-pen fa-xs text-muted"></i>
                                 </button>
 
                                 <form action="{{ url_for('main.delete_media', id=item.id) }}" method="POST" 
-                                      onsubmit="event.stopPropagation(); return confirm('Delete this item?');">
+                                      data-csp-onsubmit="event.stopPropagation(); return confirm('Delete this item?');">
                                     <button class="btn btn-light btn-sm border p-1 text-danger btn-icon-square-sm">
                                         <i class="fas fa-trash-alt fa-xs"></i>
                                     </button>
@@ -330,13 +338,21 @@
                 </thead>
                 <tbody>
                     {% for item in media %}
-                    <tr id="row-{{ item.id }}" onclick="toggleSelect({{ item.id }})" class="cursor-pointer">
+                    <tr id="row-{{ item.id }}" data-csp-onclick="toggleSelect({{ item.id }})" class="cursor-pointer">
                         <td><input type="checkbox" class="form-check-input visual-checkbox" id="chk-list-{{ item.id }}" disabled></td>
-                        <td onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'template', 'youtube', 'qr']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
+                        <td data-csp-onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'template', 'youtube', 'qr']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
                             {% if item.file_type == 'image' %}
                                 <img src="{{ r2_domain }}/{{ item.filename }}" class="rounded object-fit-cover border list-thumbnail-container">
                             {% elif item.file_type == 'video' %}
                                 <video src="{{ r2_domain }}/{{ item.filename }}#t=0.5" class="rounded object-fit-cover border bg-dark list-thumbnail-container" preload="metadata"></video>
+                            {% elif item.file_type == 'audio' %}
+                                <div class="bg-light border rounded overflow-hidden list-thumbnail-container position-relative">
+                                    <canvas
+                                        class="audio-wave-canvas library-audio-wave-thumb position-absolute top-0 start-0 w-100 h-100"
+                                        data-wave-url="{{ r2_domain }}/{{ item.filename }}"
+                                        data-wave-height="40"
+                                        height="40"></canvas>
+                                </div>
                             {% elif item.file_type == 'youtube' %}
                                  <img src="https://img.youtube.com/vi/{{ item.filename }}/default.jpg" class="rounded object-fit-cover border list-thumbnail-container">
                             {% elif item.file_type == 'qr' %}
@@ -360,8 +376,8 @@
                         </td>
                         <td class="small text-muted d-none d-md-table-cell">{{ item.created_at.strftime('%Y-%m-%d') }}</td>
                         <td class="text-end">
-                             <button class="btn btn-sm btn-outline-secondary border-0 me-1" onclick="openRenameModal(event, {{ item.id }}, '{{ item.name }}', '{{ item.file_type }}', '{{ item.filename }}')"><i class="fas fa-pen"></i></button>
-                             <form action="{{ url_for('main.delete_media', id=item.id) }}" method="POST" class="d-inline" onsubmit="event.stopPropagation(); return confirm('Delete?');">
+                             <button class="btn btn-sm btn-outline-secondary border-0 me-1" data-csp-onclick="openRenameModal(event, {{ item.id }}, '{{ item.name }}', '{{ item.file_type }}', '{{ item.filename }}')"><i class="fas fa-pen"></i></button>
+                             <form action="{{ url_for('main.delete_media', id=item.id) }}" method="POST" class="d-inline" data-csp-onsubmit="event.stopPropagation(); return confirm('Delete?');">
                                 <button class="btn btn-sm btn-outline-danger border-0"><i class="fas fa-trash-alt"></i></button>
                             </form>
                         </td>
@@ -412,7 +428,7 @@
                 <div class="tab-content">
                     
 <div class="tab-pane fade show active" id="tabFile">
-                        <form action="{{ url_for('main.upload') }}" method="POST" enctype="multipart/form-data" onsubmit="handleRealUpload(event)">
+                        <form action="{{ url_for('main.upload') }}" method="POST" enctype="multipart/form-data" data-csp-onsubmit="handleRealUpload(event)">
                             <input type="hidden" name="folder_id" value="{{ current_folder.id if current_folder else '' }}">
                             
                             <div id="uploadAlertContainer"></div>
@@ -431,9 +447,9 @@
                                 <input type="file" name="file" id="modalFileInput" 
                                        class="position-absolute top-0 start-0 w-100 h-100 opacity-0 cursor-pointer" 
                                        required multiple 
-                                       accept=".png,.jpg,.jpeg,.gif,.mp4,.mov,.webm,.pdf" 
-                                       onclick="this.value=null" 
-                                       onchange="handleFileSelect(this)">
+                                       accept=".png,.jpg,.jpeg,.gif,.webp,.mp4,.mov,.webm,.mp3,.wav,.pdf" 
+                                       data-csp-onclick="this.value=null" 
+                                       data-csp-onchange="handleFileSelect(this)">
                             </div>
                         
                             <div class="alert alert-info py-2 small mb-3 d-flex align-items-center">
@@ -441,7 +457,8 @@
                                 <div>
                                     <strong>Allowed Formats:</strong><br>
                                     Images: .jpg, .png, .gif, .webp<br>
-                                    Videos: .mp4, .mov, .avi, .mpeg
+                                    Videos: .mp4, .mov, .webm<br>
+                                    Audio: .mp3, .wav
                                 </div>
                             </div>
 
@@ -513,7 +530,7 @@
 
 <div class="modal fade" id="moveModal" tabindex="-1">
     <div class="modal-dialog modal-sm modal-dialog-centered"> 
-        <form action="{{ url_for('main.move_media') }}" method="POST" class="modal-content" id="moveForm" onsubmit="handleMoveSubmit(event)">
+        <form action="{{ url_for('main.move_media') }}" method="POST" class="modal-content" id="moveForm" data-csp-onsubmit="handleMoveSubmit(event)">
             <div class="modal-header">
                 <h5 class="modal-title">Move Items</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -536,7 +553,7 @@
 
 <div class="modal fade" id="renameModal" tabindex="-1">
     <div class="modal-dialog modal-sm modal-dialog-centered">
-        <form id="renameForm" method="POST" class="modal-content" onsubmit="handleRenameSubmit(event)">
+        <form id="renameForm" method="POST" class="modal-content" data-csp-onsubmit="handleRenameSubmit(event)">
             <div class="modal-header border-0 pb-0">
                 <h6 class="modal-title fw-bold" id="renameModalTitle">Edit Item</h6>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -568,6 +585,35 @@
             </div>
             <div class="modal-body p-0 d-flex justify-content-center align-items-center preview-modal-body">
                 <div id="previewContent" class="w-100 h-100 d-flex justify-content-center align-items-center"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="audioLibraryPreviewModal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h6 class="modal-title fw-bold" id="audioLibraryPreviewTitle">Audio Preview</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="audio-wave-panel mb-3">
+                    <div class="audio-wave-toolbar">
+                        <span class="audio-wave-chip"><i class="fas fa-wave-square"></i> Preview</span>
+                        <button type="button" class="btn btn-sm btn-primary" id="audioLibraryPreviewPlayBtn">
+                            <i class="fas fa-play me-1"></i> Play
+                        </button>
+                    </div>
+                    <div class="audio-wave-track-shell">
+                        <canvas id="audioLibraryPreviewWaveform" data-wave-height="112" height="112" class="audio-wave-canvas w-100"></canvas>
+                    </div>
+                    <div class="audio-wave-footer">
+                        <small class="audio-wave-time-pill"><span id="audioLibraryPreviewCurrent">0:00</span> / <span id="audioLibraryPreviewDuration">0:00</span></small>
+                        <small>Click waveform to seek</small>
+                    </div>
+                </div>
+                <audio id="audioLibraryPreviewPlayer" preload="metadata" class="d-none"></audio>
             </div>
         </div>
     </div>
@@ -635,5 +681,8 @@
 </div>
 <form id="bulkDeleteForm" action="{{ url_for('main.bulk_delete_media') }}" method="POST" class="d-none"></form>
 
-<script src="{{ url_for('static', filename='js/library.js') }}"></script>
+<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/audio_wave_shared.js') }}"></script>
+<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/library.js') }}"></script>
 {% endblock %}
+
+

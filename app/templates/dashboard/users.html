@@ -1,6 +1,24 @@
 {% extends "base.html" %}
 
 {% block content %}
+<style>
+    .user-table-avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #6c757d 0%, #495057 100%);
+        color: #fff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.75rem;
+        font-weight: 700;
+        flex-shrink: 0;
+    }
+    .users-table td, .users-table th { white-space: nowrap; }
+    .users-table td:first-child, .users-table th:first-child { min-width: 220px; }
+    .users-table td:last-child, .users-table th:last-child { min-width: 120px; }
+</style>
 
 <div class="container-fluid">
     
@@ -77,13 +95,13 @@
             </div>
 
             <div class="btn-group btn-group-sm mobile-w-100 d-flex" role="group">
-                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
-                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnGrid" data-csp-onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-secondary flex-fill" id="btnList" data-csp-onclick="switchView('list')"><i class="fas fa-list"></i></button>
             </div>
         </div>
     </div>
 
-    <div id="gridView" class="row g-4 user-container">
+    <div id="gridView" class="row g-4 user-container d-none">
         {% for u in users %}
         <div class="col-12 col-sm-6 col-lg-4 col-xl-3 user-item" data-name="{{ u.username|lower }}">
             <div class="card h-100 border-0 shadow-sm hover-lift">
@@ -100,7 +118,7 @@
                         {% elif u.role == 'dept_admin' %}
                             <span class="badge bg-primary bg-opacity-10 text-primary border border-primary px-2"><i class="fas fa-user-tie me-1"></i> Admin</span>
                         {% else %}
-                            <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary px-2"><i class="fas fa-user me-1"></i> User</span>
+                            <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary px-2"><i class="fas fa-user me-1"></i> Contributor</span>
                         {% endif %}
                     </div>
 
@@ -111,11 +129,11 @@
                     </div>
 
                     <div class="d-flex justify-content-center gap-2">
-                        <button class="btn btn-sm btn-outline-secondary" onclick="openEditUser({{ u.id }}, '{{ u.username }}', '{{ u.role }}', '{{ u.department_id }}')">
+                        <button class="btn btn-sm btn-outline-secondary" data-csp-onclick="openEditUser({{ u.id }}, '{{ u.username }}', '{{ u.role }}', '{{ u.department_id }}')">
                             <i class="fas fa-pen"></i> Edit
                         </button>
                         {% if u.id != current_user.id %}
-                        <form action="{{ url_for('main.delete_user', id=u.id) }}" method="POST" onsubmit="return confirm('Delete this user?');">
+                        <form action="{{ url_for('main.delete_user', id=u.id) }}" method="POST" data-csp-onsubmit="return confirm('Delete this user?');">
                             <button class="btn btn-sm btn-outline-danger"><i class="fas fa-trash-alt"></i></button>
                         </form>
                         {% endif %}
@@ -126,9 +144,9 @@
         {% endfor %}
     </div>
 
-    <div id="listView" class="card border-0 shadow-sm d-none user-container">
+    <div id="listView" class="card border-0 shadow-sm user-container">
         <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
+            <table class="table table-hover align-middle mb-0 users-table">
                 <thead class="table-light">
                     <tr>
                         <th>User</th>
@@ -142,7 +160,7 @@
                     <tr class="user-item" data-name="{{ u.username|lower }}">
                         <td>
                             <div class="d-flex align-items-center">
-                                <div class="rounded-circle bg-secondary text-white d-flex align-items-center justify-content-center me-2 small fw-bold" style="width: 32px; height: 32px;">
+                                <div class="user-table-avatar me-2">
                                     {{ u.username[:1]|upper }}
                                 </div>
                                 <span class="fw-bold">{{ u.username }}</span>
@@ -150,18 +168,20 @@
                         </td>
                         <td>
                             {% if u.role == 'super_admin' %}
-                                <span class="text-danger fw-bold small">Super Admin</span>
+                                <span class="badge bg-danger-subtle text-danger-emphasis border border-danger-subtle">Super Admin</span>
+                            {% elif u.role == 'dept_admin' %}
+                                <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">Dept Admin</span>
                             {% else %}
-                                <span class="text-dark small">{{ u.role|replace('_', ' ')|title }}</span>
+                                <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">Contributor</span>
                             {% endif %}
                         </td>
                         <td><span class="badge bg-light text-dark border">{{ u.department.name if u.department else '-' }}</span></td>
                         <td class="text-end">
-                            <button class="btn btn-sm btn-outline-secondary me-1" onclick="openEditUser({{ u.id }}, '{{ u.username }}', '{{ u.role }}', '{{ u.department_id }}')">
+                            <button class="btn btn-sm btn-outline-secondary me-1" data-csp-onclick="openEditUser({{ u.id }}, '{{ u.username }}', '{{ u.role }}', '{{ u.department_id }}')">
                                 <i class="fas fa-pen"></i>
                             </button>
                             {% if u.id != current_user.id %}
-                            <form action="{{ url_for('main.delete_user', id=u.id) }}" method="POST" class="d-inline" onsubmit="return confirm('Delete?');">
+                            <form action="{{ url_for('main.delete_user', id=u.id) }}" method="POST" class="d-inline" data-csp-onsubmit="return confirm('Delete?');">
                                 <button class="btn btn-sm btn-outline-danger"><i class="fas fa-trash-alt"></i></button>
                             </form>
                             {% endif %}
@@ -190,12 +210,13 @@
                 <div class="mb-3">
                     <label class="form-label">Password</label>
                     <input type="password" name="password" class="form-control" required>
+                    <small class="text-muted">Min 10 chars with uppercase, lowercase, number, and symbol.</small>
                 </div>
                 <div class="row g-3">
                     <div class="col-md-6">
                         <label class="form-label">Role</label>
                         <select name="role" class="form-select">
-                            <option value="uploader">Uploader (Standard)</option>
+                            <option value="uploader">Contributor (Standard)</option>
                             <option value="dept_admin">Dept Admin</option>
                             <option value="super_admin">Super Admin</option>
                         </select>
@@ -232,13 +253,14 @@
                 </div>
                 <div class="mb-3">
                     <label class="form-label">New Password <span class="text-muted small fw-normal">(Leave blank to keep current)</span></label>
+                    <small class="text-muted">If provided: min 10 chars with uppercase, lowercase, number, and symbol.</small>
                     <input type="password" name="password" class="form-control" placeholder="••••••">
                 </div>
                 <div class="row g-3">
                     <div class="col-md-6">
                         <label class="form-label">Role</label>
                         <select name="role" id="editRole" class="form-select">
-                            <option value="uploader">Uploader</option>
+                            <option value="uploader">Contributor</option>
                             <option value="dept_admin">Dept Admin</option>
                             <option value="super_admin">Super Admin</option>
                         </select>
@@ -298,13 +320,14 @@
     </div>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
     // 1. View Switching
     function switchView(view) {
         const grid = document.getElementById('gridView');
         const list = document.getElementById('listView');
         const btnG = document.getElementById('btnGrid');
         const btnL = document.getElementById('btnList');
+        localStorage.setItem('usersView', view);
 
         if (view === 'grid') {
             grid.classList.remove('d-none'); list.classList.add('d-none');
@@ -314,6 +337,11 @@
             btnL.classList.replace('btn-light', 'btn-secondary'); btnG.classList.replace('btn-secondary', 'btn-light');
         }
     }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const savedView = localStorage.getItem('usersView') || 'list';
+        switchView(savedView);
+    });
 
     // 2. Edit User Logic
     function openEditUser(id, username, role, deptId) {
@@ -344,3 +372,5 @@
     }
 </script>
 {% endblock %}
+
+

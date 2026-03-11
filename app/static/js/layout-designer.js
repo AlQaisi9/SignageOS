@@ -2,6 +2,8 @@ let zones = [];
 let selectedZoneId = null;
 let globalVolume = 100; // Global declaration
 let volumeOverride = false;
+let manualVolumeOverride = false;
+let selectedMusicSequenceId = '';
 
 // --- STATE ---
 let isDragging = false;
@@ -52,6 +54,9 @@ function buildHistorySnapshot() {
         selectedZoneId: selectedZoneId,
         globalVolume: globalVolume,
         volumeOverride: volumeOverride,
+        manualVolumeOverride: manualVolumeOverride,
+        musicSequenceEnabled: !!document.getElementById('layoutBgMusicToggle')?.checked,
+        musicSequenceId: document.getElementById('layoutMusicSequence')?.value || '',
         customW: document.getElementById('customW')?.value || '1920',
         customH: document.getElementById('customH')?.value || '1080'
     });
@@ -75,10 +80,23 @@ function restoreHistorySnapshot(snapshot) {
         selectedZoneId = state.selectedZoneId || null;
         globalVolume = Number.isFinite(parseInt(state.globalVolume, 10)) ? parseInt(state.globalVolume, 10) : 100;
         volumeOverride = !!state.volumeOverride;
+        manualVolumeOverride = (typeof state.manualVolumeOverride === 'boolean') ? state.manualVolumeOverride : volumeOverride;
 
         if (document.getElementById('globalVolume')) document.getElementById('globalVolume').value = globalVolume;
         if (document.getElementById('globalVolDisplay')) document.getElementById('globalVolDisplay').innerText = `${globalVolume}%`;
         if (document.getElementById('globalVolOverride')) document.getElementById('globalVolOverride').checked = volumeOverride;
+        selectedMusicSequenceId = state.musicSequenceId || '';
+        const musicSelect = document.getElementById('layoutMusicSequence');
+        if (musicSelect) {
+            const hasOption = Array.from(musicSelect.options).some(opt => opt.value === selectedMusicSequenceId);
+            selectedMusicSequenceId = hasOption ? selectedMusicSequenceId : '';
+            musicSelect.value = selectedMusicSequenceId;
+        }
+        const bgMusicToggle = document.getElementById('layoutBgMusicToggle');
+        if (bgMusicToggle) {
+            bgMusicToggle.checked = !!state.musicSequenceEnabled;
+        }
+        syncBackgroundMusicControls({ commitHistory: false, refreshPreview: false });
         updateCanvasSize(state.customW || 1920, state.customH || 1080);
 
         renderCanvas();
@@ -122,6 +140,49 @@ function queueHistoryCommit() {
     historyCommitTimer = setTimeout(() => saveHistory(), 180);
 }
 
+function forceRefreshPreviewFrames() {
+    document.querySelectorAll('[id^="content-"]').forEach((el) => {
+        el.dataset.playlist = '__force_refresh__';
+    });
+    queueRender();
+}
+
+function syncBackgroundMusicControls({ commitHistory = false, refreshPreview = false } = {}) {
+    const bgToggle = document.getElementById('layoutBgMusicToggle');
+    const musicWrap = document.getElementById('layoutMusicSequenceWrap');
+    const musicSelect = document.getElementById('layoutMusicSequence');
+    const overrideToggle = document.getElementById('globalVolOverride');
+
+    if (!bgToggle || !overrideToggle) return;
+
+    const bgEnabled = !!bgToggle.checked;
+    if (musicWrap) musicWrap.classList.toggle('d-none', !bgEnabled);
+
+    if (bgEnabled) {
+        if (!overrideToggle.disabled) {
+            manualVolumeOverride = !!overrideToggle.checked;
+        }
+        overrideToggle.checked = true;
+        overrideToggle.disabled = true;
+        selectedMusicSequenceId = musicSelect ? (musicSelect.value || '') : '';
+    } else {
+        overrideToggle.disabled = false;
+        overrideToggle.checked = !!manualVolumeOverride;
+        selectedMusicSequenceId = '';
+    }
+
+    const overrideWrap = overrideToggle.closest('.form-check');
+    if (overrideWrap) {
+        overrideWrap.style.opacity = overrideToggle.disabled ? '0.6' : '1';
+    }
+
+    toggleZoneVolumeControls(!commitHistory);
+
+    if (refreshPreview) {
+        forceRefreshPreviewFrames();
+    }
+}
+
 function openLayoutSettingsPanel() {
     const panel = document.getElementById('layoutSettingsPanel');
     if (!panel) return;
@@ -145,6 +206,9 @@ function applyLayoutSettingsPanel() {
 function renderCanvas() {
     const container = document.getElementById('canvasContainer');
     Array.from(container.children).forEach(el => el.dataset.touched = "false");
+    const bgHostZoneId = selectedMusicSequenceId
+        ? ((zones.find(zone => zone.playlist_id) || {}).id || null)
+        : null;
 
     zones.forEach(z => {
         let div = document.getElementById(`visual-${z.id}`);
@@ -233,18 +297,33 @@ function renderCanvas() {
                 
                 // Convert to 0.0 - 1.0 range for HTML5 Media elements
                 const volDecimal = finalVol / 100;
+                const previewVolume = selectedMusicSequenceId ? globalVolume : finalVol;
 
                 // 2. RENDER IFRAME WITH VOLUME INJECTION
                 // We use the 'onload' event to find video/audio tags inside the iframe 
                 // and force their volume to match your settings.
+                const shouldMutePreviewMedia = !!selectedMusicSequenceId;
+                const muteFlag = shouldMutePreviewMedia ? '&mute_media=1' : '';
+                const seqFlag = selectedMusicSequenceId ? `&music_sequence_id=${encodeURIComponent(selectedMusicSequenceId)}` : '';
+                const playBgFlag = selectedMusicSequenceId
+                    ? `&play_bg=${(bgHostZoneId && z.id === bgHostZoneId) ? '1' : '0'}`
+                    : '';
                 contentContainer.innerHTML = `
                     <iframe 
-                        src="/playlist/preview/${z.playlist_id}?volume=${finalVol}" 
+                        src="/playlist/preview/${z.playlist_id}?volume=${previewVolume}${muteFlag}${seqFlag}${playBgFlag}" 
                         style="width:100%; height:100%; border:none; pointer-events: none;"
                         allow="autoplay"
                         onload="try { 
-                            const media = this.contentWindow.document.querySelectorAll('video, audio');
-                            media.forEach(m => { m.volume = ${volDecimal}; });
+                            const media = this.contentWindow.document.querySelectorAll('video, audio:not([data-bg-sequence-audio])');
+                            media.forEach(m => { 
+                                if (${shouldMutePreviewMedia ? 'true' : 'false'}) { 
+                                    m.volume = 0; 
+                                    m.muted = true; 
+                                } else { 
+                                    m.volume = ${volDecimal}; 
+                                    m.muted = false;
+                                }
+                            });
                         } catch(e) { console.warn('Cannot set volume: Cross-origin restriction'); }"
                     ></iframe>`;
             } else {
@@ -262,20 +341,26 @@ function applyLiveVolume(zoneId, newVolume) {
     const iframe = document.querySelector(`#content-${zoneId} iframe`);
     
     if (iframe && iframe.contentWindow) {
+        // Keep preview master volume for background music, while force-muting zone media.
+        const masterVolume = selectedMusicSequenceId ? globalVolume : newVolume;
+        const mediaVolume = selectedMusicSequenceId ? 0 : newVolume;
         // 1. Try communicating with the Player JS (Handles YouTube & Video)
         if (typeof iframe.contentWindow.setPreviewVolume === 'function') {
-            iframe.contentWindow.setPreviewVolume(newVolume);
+            iframe.contentWindow.setPreviewVolume(masterVolume);
         } 
         
         // 2. Fallback for immediate HTML5 tags (in case JS hasn't fully loaded yet)
         try {
-            const media = iframe.contentWindow.document.querySelectorAll('video, audio');
+            const media = iframe.contentWindow.document.querySelectorAll('video, audio:not([data-bg-sequence-audio])');
             // Safety check: ensure volume is 0-1
-            let safeVol = newVolume / 100;
+            let safeVol = mediaVolume / 100;
             if (safeVol < 0) safeVol = 0;
             if (safeVol > 1) safeVol = 1;
             
-            media.forEach(m => m.volume = safeVol);
+            media.forEach(m => {
+                m.volume = safeVol;
+                m.muted = (safeVol === 0);
+            });
         } catch(e) { 
             /* Ignore cross-origin errors */ 
         }
@@ -294,6 +379,7 @@ function openManageModal(element) {
     const rawZones = element.dataset.zones;
     const gVol = element.dataset.globalVolume;
     const gOverride = element.dataset.volumeOverride;
+    const musicSequenceId = element.dataset.musicSequenceId || '';
 
     document.getElementById('layoutForm').action = actionUrl;
     
@@ -317,6 +403,19 @@ function openManageModal(element) {
     // Setup Override Checkbox
     volumeOverride = (gOverride === 'True' || gOverride === 'true');
     document.getElementById('globalVolOverride').checked = volumeOverride;
+    manualVolumeOverride = volumeOverride;
+    selectedMusicSequenceId = musicSequenceId;
+    const musicSelect = document.getElementById('layoutMusicSequence');
+    if (musicSelect) {
+        const hasOption = Array.from(musicSelect.options).some(opt => opt.value === selectedMusicSequenceId);
+        selectedMusicSequenceId = hasOption ? selectedMusicSequenceId : '';
+        musicSelect.value = selectedMusicSequenceId;
+    }
+    const bgMusicToggle = document.getElementById('layoutBgMusicToggle');
+    if (bgMusicToggle) {
+        bgMusicToggle.checked = !!selectedMusicSequenceId;
+    }
+    syncBackgroundMusicControls({ commitHistory: false, refreshPreview: false });
     try {
         if (rawLayout && rawLayout !== "null" && rawLayout !== "None") {
             zones = (typeof rawLayout === 'object') ? rawLayout : JSON.parse(rawLayout);
@@ -345,7 +444,7 @@ function openManageModal(element) {
     
     document.getElementById('zoneProperties').classList.add('d-none');
     
-    toggleZoneVolumeControls();
+    toggleZoneVolumeControls(true);
     historyStack = [];
     redoStack = [];
     saveHistory(false);
@@ -353,10 +452,13 @@ function openManageModal(element) {
     new bootstrap.Modal(document.getElementById('layoutEditorModal')).show();
 }
 
-function toggleZoneVolumeControls() {
+function toggleZoneVolumeControls(skipHistory = false) {
     // 1. Update State
     const checkbox = document.getElementById('globalVolOverride');
     volumeOverride = checkbox.checked;
+    if (!checkbox.disabled) {
+        manualVolumeOverride = volumeOverride;
+    }
     
     // 2. Update UI (Disable/Enable zone slider)
     const zoneSlider = document.getElementById('propVolume');
@@ -379,7 +481,9 @@ function toggleZoneVolumeControls() {
             applyLiveVolume(z.id, specificVol);
         }
     });
-    queueHistoryCommit();
+    if (!skipHistory) {
+        queueHistoryCommit();
+    }
 }
 
 function saveLayout() {
@@ -407,6 +511,10 @@ function saveLayout() {
         const h = document.getElementById('customH').value;
         document.getElementById('inputResolution').value = `${w}x${h}`;
     }
+    const musicSelect = document.getElementById('layoutMusicSequence');
+    const bgMusicToggle = document.getElementById('layoutBgMusicToggle');
+    const bgMusicEnabled = !!(bgMusicToggle && bgMusicToggle.checked);
+    document.getElementById('inputMusicSequenceId').value = (!inherit && bgMusicEnabled && musicSelect) ? (musicSelect.value || '') : '';
     document.getElementById('layoutForm').submit();
 }
 
@@ -599,6 +707,15 @@ if (layoutModalEl) {
         activeZoneId = null;
         historyStack = [];
         redoStack = [];
+        manualVolumeOverride = false;
+        selectedMusicSequenceId = '';
+        const bgMusicToggle = document.getElementById('layoutBgMusicToggle');
+        if (bgMusicToggle) bgMusicToggle.checked = false;
+        const musicSelect = document.getElementById('layoutMusicSequence');
+        if (musicSelect) musicSelect.value = '';
+        const hiddenMusicInput = document.getElementById('inputMusicSequenceId');
+        if (hiddenMusicInput) hiddenMusicInput.value = '';
+        syncBackgroundMusicControls({ commitHistory: false, refreshPreview: false });
         
         // Hide properties panel
         document.getElementById('zoneProperties').classList.add('d-none');
@@ -715,12 +832,27 @@ function deselectZone(e) {
 
 const _customWInput = document.getElementById('customW');
 const _customHInput = document.getElementById('customH');
+const _bgMusicToggleInput = document.getElementById('layoutBgMusicToggle');
+const _musicSequenceInput = document.getElementById('layoutMusicSequence');
 if (_customWInput && _customHInput) {
     const onCustomResolutionChanged = () => applyCustomResolution();
     _customWInput.addEventListener('change', onCustomResolutionChanged);
     _customHInput.addEventListener('change', onCustomResolutionChanged);
     _customWInput.addEventListener('blur', onCustomResolutionChanged);
     _customHInput.addEventListener('blur', onCustomResolutionChanged);
+}
+if (_bgMusicToggleInput) {
+    _bgMusicToggleInput.addEventListener('change', () => {
+        syncBackgroundMusicControls({ commitHistory: true, refreshPreview: true });
+    });
+}
+if (_musicSequenceInput) {
+    _musicSequenceInput.addEventListener('change', () => {
+        const bgToggle = document.getElementById('layoutBgMusicToggle');
+        selectedMusicSequenceId = (bgToggle && bgToggle.checked) ? (_musicSequenceInput.value || '') : '';
+        forceRefreshPreviewFrames();
+        queueHistoryCommit();
+    });
 }
 
 document.addEventListener('keydown', (e) => {

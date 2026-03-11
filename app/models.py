@@ -20,7 +20,7 @@ class User(UserMixin, db.Model):
     Roles:
     - 'super_admin': Full access.
     - 'dept_admin': Access only to own dept.
-    - 'uploader': Can upload but needs approval.
+    - 'uploader': Contributor role (can upload, requires approval).
     """
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(50), unique=True, nullable=False)
@@ -52,6 +52,8 @@ class ScreenGroup(db.Model):
     resolution = db.Column(db.String(20), default="1920x1080")
     volume = db.Column(db.Integer, default=100)
     volume_override = db.Column(db.Boolean, default=False)
+    music_sequence_id = db.Column(db.Integer, db.ForeignKey('music_sequence.id'), nullable=True)
+    music_sequence = db.relationship('MusicSequence', backref='groups', lazy=True, foreign_keys=[music_sequence_id])
     
 class Screen(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -79,6 +81,8 @@ class Screen(db.Model):
     resolution = db.Column(db.String(20), default="1920x1080")
     volume = db.Column(db.Integer, default=100)
     volume_override = db.Column(db.Boolean, default=False)
+    music_sequence_id = db.Column(db.Integer, db.ForeignKey('music_sequence.id'), nullable=True)
+    music_sequence = db.relationship('MusicSequence', backref='screens', lazy=True, foreign_keys=[music_sequence_id])
 
 # ==========================================
 # 3. CONTENT MANAGEMENT
@@ -98,6 +102,17 @@ class Playlist(db.Model):
     # RELATIONSHIPS TO TRACK USAGE
     screens = db.relationship('Screen', backref='playlist', lazy=True)
     groups = db.relationship('ScreenGroup', backref='assigned_playlist', lazy=True)
+
+class MusicSequence(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), nullable=False)
+    department_id = db.Column(db.Integer, db.ForeignKey('department.id'), nullable=True)
+    created_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    loop_enabled = db.Column(db.Boolean, default=True)
+
+    creator = db.relationship('User', backref='music_sequences', lazy=True)
+    items = db.relationship('MusicSequenceItem', backref='music_sequence', cascade="all, delete-orphan", lazy=True)
 
 class MediaFolder(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -135,6 +150,18 @@ class Media(db.Model):
     # ENSURE RELATIONSHIP EXISTS ---
     uploaded_by = db.Column(db.Integer, db.ForeignKey('user.id'))
     uploader = db.relationship('User', backref='media', lazy=True)
+
+class MusicSequenceItem(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    music_sequence_id = db.Column(db.Integer, db.ForeignKey('music_sequence.id'), nullable=False)
+    media_id = db.Column(db.Integer, db.ForeignKey('media.id'), nullable=False)
+    item_order = db.Column(db.Integer, nullable=False)
+    start_offset_sec = db.Column(db.Float, default=0.0)
+    end_offset_sec = db.Column(db.Float, nullable=True)
+    fade_in_sec = db.Column(db.Float, default=0.0)
+    fade_out_sec = db.Column(db.Float, default=0.0)
+
+    media = db.relationship('Media', backref='music_sequence_items')
 
 class PlaylistItem(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -259,3 +286,11 @@ class ActivityLog(db.Model):
 
     user = db.relationship('User', backref='activity_logs', lazy=True)
     department = db.relationship('Department', backref='activity_logs', lazy=True)
+
+
+class LoginAttempt(db.Model):
+    """Durable login-throttle tracker shared across workers/processes."""
+    id = db.Column(db.Integer, primary_key=True)
+    ip_address = db.Column(db.String(64), nullable=False, index=True)
+    username_norm = db.Column(db.String(100), nullable=True, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)

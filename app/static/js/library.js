@@ -3,10 +3,18 @@
 // --- 1. STATE MANAGEMENT ---
 let selectedIds = new Set();
 const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+let libraryAudioPreviewState = null;
+let stopLibraryAudioPreviewLoop = null;
+let libraryAudioPreviewToken = 0;
 
 document.addEventListener('DOMContentLoaded', () => {
     const savedView = localStorage.getItem('libraryView') || 'grid';
     switchView(savedView);
+    renderLibraryAudioWaveforms();
+    setTimeout(renderLibraryAudioWaveforms, 180);
+});
+window.addEventListener('load', () => {
+    setTimeout(renderLibraryAudioWaveforms, 120);
 });
 
 // --- 2. VIEW & SELECTION ---
@@ -22,6 +30,7 @@ function switchView(view) {
         list.classList.remove('d-none'); grid.classList.add('d-none');
         btnL.classList.replace('btn-light', 'btn-secondary'); btnG.classList.replace('btn-secondary', 'btn-light');
     }
+    setTimeout(renderLibraryAudioWaveforms, 50);
 }
 
 function toggleSelect(id) {
@@ -143,14 +152,29 @@ async function handleRealUpload(event) {
     });
 
     xhr.addEventListener("load", () => {
+        let payload = null;
+        try {
+            payload = JSON.parse(xhr.responseText);
+        } catch (e) {
+            payload = null;
+        }
+
         if (xhr.status >= 200 && xhr.status < 400) {
-            // Success: The page reloads and Flask shows the "Success" flashes
+            if (payload && payload.redirect) {
+                window.location.assign(payload.redirect);
+                return;
+            }
             window.location.reload();
         } else {
             // Failure: Server-side error or timeout
             btn.disabled = false;
             btn.innerHTML = originalBtnText;
             progressContainer.classList.add('d-none');
+
+            if (payload && payload.message) {
+                alert(payload.message);
+                return;
+            }
             
             let errorMsg = "Upload failed. ";
             if (xhr.status === 413) errorMsg += "File size too large.";
@@ -162,6 +186,8 @@ async function handleRealUpload(event) {
     });
     
     xhr.open("POST", form.action);
+    xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+    xhr.setRequestHeader('Accept', 'application/json');
     if (csrfToken) {
         xhr.setRequestHeader('X-CSRFToken', csrfToken);
     }
@@ -354,6 +380,13 @@ function submitBulkDelete() {
     if (!confirm("⚠️ Delete selected items? This cannot be undone.")) return;
     const form = document.getElementById('bulkDeleteForm');
     form.innerHTML = '';
+    if (csrfToken) {
+        const token = document.createElement('input');
+        token.type = 'hidden';
+        token.name = '_csrf_token';
+        token.value = csrfToken;
+        form.appendChild(token);
+    }
     selectedIds.forEach(id => {
         const el = document.createElement('input'); el.type = 'hidden'; el.name = 'media_ids'; el.value = id;
         form.appendChild(el);
@@ -373,14 +406,204 @@ function handleFileSelect(input) {
 }
 
 // --- 7. PREVIEW & DRAG-DROP ---
+function makeLibraryPlaceholderWave(seed, count = 420) {
+    let h = 2166136261;
+    const text = String(seed || 'audio');
+    for (let i = 0; i < text.length; i++) {
+        h ^= text.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    let state = h >>> 0;
+    const next = () => {
+        state = Math.imul(state ^ (state >>> 15), 2246822519) >>> 0;
+        state = Math.imul(state ^ (state >>> 13), 3266489917) >>> 0;
+        return ((state ^ (state >>> 16)) >>> 0) / 4294967295;
+    };
+    const arr = new Array(Math.max(64, count));
+    for (let i = 0; i < arr.length; i++) {
+        const shaped = Math.pow(next(), 0.65);
+        arr[i] = 0.2 + (shaped * 0.8);
+    }
+    return arr;
+}
+
+function drawLibraryFallbackWave(canvas, samples, playheadRatio = null) {
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const parentRect = canvas.parentElement ? canvas.parentElement.getBoundingClientRect() : null;
+    const rectWidth = rect.width || canvas.clientWidth || 0;
+    const rectHeight = rect.height || canvas.clientHeight || 0;
+    const parentWidth = parentRect ? parentRect.width : 0;
+    const parentHeight = parentRect ? parentRect.height : 0;
+    const cssWidth = Math.max(1, Math.round(Math.max(rectWidth, parentWidth, 1)));
+    const hintedHeight = Number(canvas.dataset.waveHeight) || Number(canvas.getAttribute('height')) || 88;
+    const cssHeight = Math.max(1, Math.round(Math.max(rectHeight, parentHeight, hintedHeight)));
+    const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+    const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
+    const pixelHeight = Math.max(1, Math.round(cssHeight * dpr));
+
+    if (rect.width < 2 && cssWidth > 1) {
+        canvas.style.width = `${cssWidth}px`;
+    }
+    if (rect.height < 2 && cssHeight > 1) {
+        canvas.style.height = `${cssHeight}px`;
+    }
+
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+        canvas.width = pixelWidth;
+        canvas.height = pixelHeight;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, cssWidth, cssHeight);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, cssWidth, cssHeight);
+
+    const source = Array.isArray(samples) && samples.length ? samples : makeLibraryPlaceholderWave('audio', 260);
+    let peak = 0;
+    for (let i = 0; i < source.length; i++) {
+        const v = Math.abs(Number(source[i]) || 0);
+        if (v > peak) peak = v;
+    }
+    if (peak < 0.000001) peak = 1;
+
+    const mid = Math.floor(cssHeight / 2);
+    ctx.strokeStyle = '#0d6efd';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < cssWidth; x++) {
+        const ratio = cssWidth > 1 ? (x / (cssWidth - 1)) : 0;
+        const idx = Math.min(source.length - 1, Math.floor(ratio * (source.length - 1)));
+        const normalized = Math.min(1, Math.abs(Number(source[idx]) || 0) / peak);
+        const amp = Math.max(1, normalized * (cssHeight * 0.44));
+        ctx.beginPath();
+        ctx.moveTo(x + 0.5, mid - amp);
+        ctx.lineTo(x + 0.5, mid + amp);
+        ctx.stroke();
+    }
+
+    if (Number.isFinite(playheadRatio)) {
+        const clamped = Math.max(0, Math.min(1, Number(playheadRatio)));
+        const x = clamped * cssWidth;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x + 0.5, 0);
+        ctx.lineTo(x + 0.5, cssHeight);
+        ctx.stroke();
+    }
+}
+
+function withTimeout(promise, timeoutMs = 2200) {
+    return Promise.race([
+        promise,
+        new Promise((_, reject) => {
+            setTimeout(() => reject(new Error('waveform-timeout')), timeoutMs);
+        })
+    ]);
+}
+
+function formatLibraryClock(seconds) {
+    if (window.AudioWaveShared && typeof window.AudioWaveShared.formatClock === 'function') {
+        return window.AudioWaveShared.formatClock(seconds);
+    }
+    const safe = Math.max(0, Number(seconds) || 0);
+    const mins = Math.floor(safe / 60);
+    const secs = Math.floor(safe % 60);
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+async function waitForAudioMetadataFallback(audio, timeoutMs = 3000) {
+    if (!audio) return 0;
+    if (Number.isFinite(audio.duration) && audio.duration > 0) return audio.duration;
+    return new Promise((resolve) => {
+        let done = false;
+        const cleanup = () => {
+            audio.removeEventListener('loadedmetadata', onMeta);
+            audio.removeEventListener('durationchange', onMeta);
+            audio.removeEventListener('error', onError);
+        };
+        const finish = (value) => {
+            if (done) return;
+            done = true;
+            cleanup();
+            resolve(Math.max(0, Number(value) || 0));
+        };
+        const onMeta = () => finish(audio.duration);
+        const onError = () => finish(0);
+        audio.addEventListener('loadedmetadata', onMeta, { once: true });
+        audio.addEventListener('durationchange', onMeta, { once: true });
+        audio.addEventListener('error', onError, { once: true });
+        setTimeout(() => finish(audio.duration), timeoutMs);
+    });
+}
+
+function renderLibraryAudioWaveforms() {
+    const canvases = Array.from(document.querySelectorAll('canvas[data-wave-url]'));
+    const drawCanvas = async (canvas, retries = 10) => {
+        if (!canvas || !document.body.contains(canvas)) return;
+        const rect = canvas.getBoundingClientRect();
+        const parentRect = canvas.parentElement ? canvas.parentElement.getBoundingClientRect() : null;
+        const measureWidth = Math.max(rect.width || 0, parentRect ? parentRect.width : 0);
+        const measureHeight = Math.max(rect.height || 0, parentRect ? parentRect.height : 0);
+        if ((measureWidth < 8 || measureHeight < 8) && retries > 0) {
+            setTimeout(() => drawCanvas(canvas, retries - 1), 90);
+            return;
+        }
+        const url = canvas.dataset.waveUrl || '';
+        if (!url) return;
+        const placeholder = makeLibraryPlaceholderWave(url, 420);
+        drawLibraryFallbackWave(canvas, placeholder);
+
+        if (!window.AudioWaveShared) return;
+
+        let waveform = null;
+        try {
+            waveform = await withTimeout(window.AudioWaveShared.getWaveform(url, 1200), 2600);
+        } catch (e) {
+            return;
+        }
+        if (!canvas.isConnected) return;
+
+        const hasRealWave = Array.isArray(waveform && waveform.samples) && waveform.samples.some((v) => (Number(v) || 0) > 0.00001);
+        const safeSamples = hasRealWave ? waveform.samples : placeholder;
+        const duration = Math.max(0.001, Number((waveform && waveform.duration) || 10));
+        try {
+            window.AudioWaveShared.draw(canvas, {
+                samples: safeSamples,
+                duration,
+                startSec: 0,
+                endSec: duration,
+                showRange: false,
+                theme: {
+                    background: '#0f172a',
+                    wave: '#0d6efd',
+                    playhead: '#38bdf8'
+                }
+            });
+        } catch (e) {
+            drawLibraryFallbackWave(canvas, safeSamples);
+        }
+    };
+    canvases.forEach((canvas) => drawCanvas(canvas));
+}
+
 function openPreview(event, type, url, title) {
     event.stopPropagation();
+    if (type === 'audio') {
+        openAudioLibraryPreviewModal(event, url, title);
+        return;
+    }
     const container = document.getElementById('previewContent');
     document.getElementById('previewTitle').innerText = title;
-    container.innerHTML = ''; 
+    container.innerHTML = '';
     let el;
     if (type === 'image') { el = document.createElement('img'); el.src = url; el.style.maxWidth = '100%'; el.style.maxHeight = '80vh'; }
     else if (type === 'video') { el = document.createElement('video'); el.src = url; el.controls = true; el.autoplay = true; el.style.maxWidth = '100%'; el.style.maxHeight = '80vh'; }
+    else if (type === 'audio') { el = document.createElement('audio'); el.src = url; el.controls = true; el.autoplay = true; el.className = 'w-100'; }
     else if (type === 'youtube') { el = document.createElement('iframe'); el.src = `https://www.youtube.com/embed/${url}?autoplay=1&rel=0&modestbranding=1`; el.style.width = '100%'; el.style.height = '500px'; el.style.border = 'none'; el.allow = 'autoplay; encrypted-media'; }
     else if (type === 'qr') { el = document.createElement('img'); el.src = `https://api.qrserver.com/v1/create-qr-code/?size=1000x1000&data=${encodeURIComponent(url)}`; el.style.maxWidth = '100%'; el.style.maxHeight = '80vh'; el.style.background = 'white'; }
     else if (type === 'web') { el = document.createElement('iframe'); el.src = url; el.style.width = '100%'; el.style.height = '80vh'; el.style.border = 'none'; }
@@ -411,6 +634,222 @@ const previewModalEl = document.getElementById('previewModal');
 if (previewModalEl) {
     previewModalEl.addEventListener('hide.bs.modal', stopPreviewMedia);
     previewModalEl.addEventListener('hidden.bs.modal', stopPreviewMedia);
+}
+
+function drawAudioLibraryPreviewFrame() {
+    if (!libraryAudioPreviewState) return;
+    const state = libraryAudioPreviewState;
+    const now = state.audio.currentTime || 0;
+    const liveDuration = Number.isFinite(state.audio.duration) && state.audio.duration > 0
+        ? state.audio.duration
+        : state.durationHint;
+    if (window.AudioWaveShared && liveDuration > 0 && Math.abs(liveDuration - state.timeline.mediaDuration) > 0.02) {
+        state.timeline = window.AudioWaveShared.getTimeline(
+            state.waveform,
+            liveDuration,
+            state.timeline.offsetSec
+        );
+    }
+    state.currentEl.textContent = formatLibraryClock(now);
+    state.durationEl.textContent = formatLibraryClock(state.timeline.mediaDuration);
+    const playheadRatio = state.timeline.mediaDuration > 0 ? (now / state.timeline.mediaDuration) : 0;
+    if (!window.AudioWaveShared) {
+        drawLibraryFallbackWave(state.canvas, state.waveform.samples || makeLibraryPlaceholderWave(state.audio.src || 'audio', 420), playheadRatio);
+        return;
+    }
+    window.AudioWaveShared.draw(state.canvas, {
+        samples: state.waveform.samples || [],
+        duration: state.timeline.mediaDuration,
+        startSec: 0,
+        endSec: state.timeline.mediaDuration,
+        showRange: false,
+        playheadSec: now,
+        timeline: state.timeline
+    });
+}
+
+function stopAudioLibraryPreview(reset = false) {
+    if (stopLibraryAudioPreviewLoop) {
+        stopLibraryAudioPreviewLoop();
+        stopLibraryAudioPreviewLoop = null;
+    }
+    if (!libraryAudioPreviewState) return;
+
+    const state = libraryAudioPreviewState;
+    try { state.audio.pause(); } catch (e) {}
+    if (reset) {
+        try { state.audio.currentTime = 0; } catch (e) {}
+    }
+    state.audio.onpause = null;
+    state.audio.onended = null;
+    state.playBtn.disabled = false;
+    state.playBtn.innerHTML = '<i class="fas fa-play me-1"></i> Play';
+    state.playBtn.classList.remove('btn-outline-primary');
+    state.playBtn.classList.add('btn-primary');
+    drawAudioLibraryPreviewFrame();
+
+    if (reset) {
+        try {
+            state.audio.removeAttribute('src');
+            state.audio.load();
+        } catch (e) {}
+        libraryAudioPreviewState = null;
+    }
+}
+
+function startAudioLibraryPreviewLoop() {
+    if (!libraryAudioPreviewState || !window.AudioWaveShared) return;
+    if (stopLibraryAudioPreviewLoop) {
+        stopLibraryAudioPreviewLoop();
+        stopLibraryAudioPreviewLoop = null;
+    }
+    stopLibraryAudioPreviewLoop = window.AudioWaveShared.startRafLoop(() => {
+        if (!libraryAudioPreviewState) {
+            if (stopLibraryAudioPreviewLoop) {
+                stopLibraryAudioPreviewLoop();
+                stopLibraryAudioPreviewLoop = null;
+            }
+            return;
+        }
+        drawAudioLibraryPreviewFrame();
+        if (libraryAudioPreviewState.audio.paused && stopLibraryAudioPreviewLoop) {
+            stopLibraryAudioPreviewLoop();
+            stopLibraryAudioPreviewLoop = null;
+        }
+    });
+}
+
+function toggleAudioLibraryPreviewPlayback() {
+    if (!libraryAudioPreviewState) return;
+    const state = libraryAudioPreviewState;
+    if (!state.audio.paused) {
+        stopAudioLibraryPreview(false);
+        return;
+    }
+    state.audio.play().then(() => {
+        state.playBtn.innerHTML = '<i class="fas fa-pause me-1"></i> Pause';
+        state.playBtn.classList.remove('btn-primary');
+        state.playBtn.classList.add('btn-outline-primary');
+        startAudioLibraryPreviewLoop();
+    }).catch(() => {});
+}
+
+async function openAudioLibraryPreviewModal(event, url, title) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    const modalEl = document.getElementById('audioLibraryPreviewModal');
+    const titleEl = document.getElementById('audioLibraryPreviewTitle');
+    const canvas = document.getElementById('audioLibraryPreviewWaveform');
+    const playBtn = document.getElementById('audioLibraryPreviewPlayBtn');
+    const currentEl = document.getElementById('audioLibraryPreviewCurrent');
+    const durationEl = document.getElementById('audioLibraryPreviewDuration');
+    const audio = document.getElementById('audioLibraryPreviewPlayer');
+    if (!modalEl || !canvas || !playBtn || !currentEl || !durationEl || !audio) return;
+
+    if (titleEl) titleEl.textContent = title || 'Audio Preview';
+    const token = ++libraryAudioPreviewToken;
+    stopAudioLibraryPreview(true);
+    playBtn.disabled = true;
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+
+    let waveform = { duration: 0, samples: makeLibraryPlaceholderWave(url, 420) };
+    if (window.AudioWaveShared) {
+        try {
+            waveform = await withTimeout(window.AudioWaveShared.getWaveform(url, 1200), 2600);
+        } catch (e) {}
+    }
+    if (token !== libraryAudioPreviewToken) return;
+    const durationHint = Math.max(0, Number(waveform.duration) || 0);
+    durationEl.textContent = formatLibraryClock(durationHint);
+    currentEl.textContent = '0:00';
+
+    audio.src = url;
+    audio.currentTime = 0;
+    const mediaDuration = window.AudioWaveShared
+        ? await window.AudioWaveShared.waitForMetadata(audio)
+        : await waitForAudioMetadataFallback(audio);
+    if (token !== libraryAudioPreviewToken) return;
+
+    const safeDuration = Math.max(0.001, Number(mediaDuration || durationHint || 0));
+    const timeline = window.AudioWaveShared
+        ? window.AudioWaveShared.getTimeline(waveform, safeDuration)
+        : {
+            mediaDuration: safeDuration,
+            offsetSec: 0,
+            ratioToMediaTime: (ratio) => Math.max(0, Math.min(1, Number(ratio) || 0)) * safeDuration,
+            mediaToRatio: (sec) => safeDuration > 0 ? Math.max(0, Math.min(1, (Number(sec) || 0) / safeDuration)) : 0
+        };
+    libraryAudioPreviewState = {
+        audio,
+        canvas,
+        playBtn,
+        currentEl,
+        durationEl,
+        waveform,
+        durationHint: safeDuration,
+        timeline
+    };
+    drawAudioLibraryPreviewFrame();
+    playBtn.disabled = false;
+
+    audio.onpause = () => {
+        if (!libraryAudioPreviewState) return;
+        libraryAudioPreviewState.playBtn.innerHTML = '<i class="fas fa-play me-1"></i> Play';
+        libraryAudioPreviewState.playBtn.classList.remove('btn-outline-primary');
+        libraryAudioPreviewState.playBtn.classList.add('btn-primary');
+        if (stopLibraryAudioPreviewLoop) {
+            stopLibraryAudioPreviewLoop();
+            stopLibraryAudioPreviewLoop = null;
+        }
+        drawAudioLibraryPreviewFrame();
+    };
+    audio.onended = () => {
+        stopAudioLibraryPreview(false);
+    };
+}
+
+const audioLibraryPreviewModalEl = document.getElementById('audioLibraryPreviewModal');
+if (audioLibraryPreviewModalEl) {
+    audioLibraryPreviewModalEl.addEventListener('hidden.bs.modal', () => {
+        libraryAudioPreviewToken += 1;
+        stopAudioLibraryPreview(true);
+    });
+}
+const audioLibraryPreviewPlayBtn = document.getElementById('audioLibraryPreviewPlayBtn');
+if (audioLibraryPreviewPlayBtn) {
+    audioLibraryPreviewPlayBtn.addEventListener('click', (evt) => {
+        evt.preventDefault();
+        toggleAudioLibraryPreviewPlayback();
+    });
+}
+const audioLibraryPreviewCanvas = document.getElementById('audioLibraryPreviewWaveform');
+if (audioLibraryPreviewCanvas) {
+    const seekAudioPreview = async (evt) => {
+        if (!libraryAudioPreviewState || !window.AudioWaveShared) return;
+        const state = libraryAudioPreviewState;
+        const rect = state.canvas.getBoundingClientRect();
+        const ratio = Math.min(1, Math.max(0, (evt.clientX - rect.left) / Math.max(rect.width, 1)));
+        const target = state.timeline.ratioToMediaTime(ratio);
+        await window.AudioWaveShared.seekTo(state.audio, target);
+        drawAudioLibraryPreviewFrame();
+    };
+    audioLibraryPreviewCanvas.addEventListener('mousedown', (evt) => { seekAudioPreview(evt); });
+    audioLibraryPreviewCanvas.addEventListener('mousemove', (evt) => {
+        if (evt.buttons === 1) seekAudioPreview(evt);
+    });
+    audioLibraryPreviewCanvas.addEventListener('touchstart', (evt) => {
+        const touch = evt.touches && evt.touches[0];
+        if (!touch) return;
+        seekAudioPreview(touch);
+    }, { passive: true });
+    audioLibraryPreviewCanvas.addEventListener('touchmove', (evt) => {
+        const touch = evt.touches && evt.touches[0];
+        if (!touch) return;
+        seekAudioPreview(touch);
+    }, { passive: true });
 }
 
 // Global Drag & Drop

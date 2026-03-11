@@ -64,8 +64,8 @@
             </form>
 
             <div class="btn-group btn-group-sm mobile-w-100 d-flex" role="group">
-                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
-                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" data-csp-onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnList" data-csp-onclick="switchView('list')"><i class="fas fa-list"></i></button>
             </div>
         </div>
     </div>
@@ -85,17 +85,18 @@
                                    data-name="{{ g.name }}"
                                    data-global-volume="{{ g.volume if g.volume is defined else 100 }}"
                                    data-volume-override="{{ g.volume_override }}"
+                                   data-music-sequence-id="{{ g.music_sequence_id or '' }}"
                                    data-resolution="{{ g.resolution or '1920x1080' }}"
                                    data-layout='{{ g.layout_config|tojson|safe }}' 
                                    data-zones='{{ g.zone_map|tojson|safe }}'
-                                   onclick="openManageModal(this)">
+                                   data-csp-onclick="openManageModal(this)">
                                     <i class="fas fa-pen me-2 text-secondary"></i>Edit Layout
                                 </a>
                             </li>
                             <li><a class="dropdown-item" href="{{ url_for('main.preview_group', id=g.id) }}" target="_blank"><i class="fas fa-play me-2 text-success"></i>Preview Player</a></li>
                             <li><hr class="dropdown-divider"></li>
                             <li>
-                                <form action="{{ url_for('main.delete_group', id=g.id) }}" method="POST" onsubmit="return confirm('Disband group?');">
+                                <form action="{{ url_for('main.delete_group', id=g.id) }}" method="POST" data-csp-onsubmit="return confirm('Disband group?');">
                                     <button class="dropdown-item text-danger"><i class="fas fa-trash-alt me-2"></i>Delete Group</button>
                                 </form>
                             </li>
@@ -109,10 +110,11 @@
                      data-name="{{ g.name }}"
                      data-global-volume="{{ g.volume if g.volume is defined else 100 }}"
                      data-volume-override="{{ g.volume_override }}"
+                     data-music-sequence-id="{{ g.music_sequence_id or '' }}"
                      data-resolution="{{ g.resolution or '1920x1080' }}"
                      data-layout='{{ g.layout_config|tojson|safe }}' 
                      data-zones='{{ g.zone_map|tojson|safe }}'
-                     onclick="openManageModal(this)">
+                     data-csp-onclick="openManageModal(this)">
                     
                     <div class="mb-3 position-relative d-inline-block">
                         <div class="bg-light rounded-circle p-3 d-flex align-items-center justify-content-center" style="width: 80px; height: 80px;">
@@ -184,10 +186,11 @@
                                     data-name="{{ g.name }}"
                                     data-global-volume="{{ g.volume if g.volume is defined else 100 }}"
                                     data-volume-override="{{ g.volume_override }}"
+                                    data-music-sequence-id="{{ g.music_sequence_id or '' }}"
                                     data-resolution="{{ g.resolution or '1920x1080' }}"
                                     data-layout='{{ g.layout_config|tojson|safe }}' 
                                     data-zones='{{ g.zone_map|tojson|safe }}'
-                                    onclick="openManageModal(this)">
+                                    data-csp-onclick="openManageModal(this)">
                                 <i class="fas fa-cog"></i>
                             </button>
                         </td>
@@ -257,9 +260,9 @@
     {% include 'modals/layout_designer.html' %}
 {% endwith %}
 
-<script src="{{ url_for('static', filename='js/layout-designer.js') }}"></script>
+<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/layout-designer.js') }}"></script>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
     function switchView(view) {
         const grid = document.getElementById('gridView');
         const list = document.getElementById('listView');
@@ -276,3 +279,5 @@
 
 </script>
 {% endblock %}
+
+

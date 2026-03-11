@@ -6,7 +6,7 @@ SignageOS is a Flask-based digital signage platform for managing screens, media 
 
 ### Security and Access
 - Login protection with Google reCAPTCHA verification.
-- Role-based access control for `super_admin`, `dept_admin`, and uploader users.
+- Role-based access control for `super_admin`, `dept_admin`, and contributor users.
 - Department-scoped visibility to isolate users and content.
 - Session hardening and authenticated CSRF checks for protected actions.
 - Login rate limiting to reduce brute-force attempts.
@@ -16,6 +16,8 @@ SignageOS is a Flask-based digital signage platform for managing screens, media 
 - Screen grouping for bulk assignment and easier operations.
 - Playlist scheduling with date/time/day controls.
 - Multi-zone layout and template workflows for advanced screen composition.
+- Dedicated **Audio Sequences** module for reusable background audio timelines.
+- Screen and group layout settings now support assigning one background audio sequence that mutes all zone media audio.
 - Emergency override support for urgent broadcasts.
 
 ### Moderation and Governance
@@ -34,6 +36,16 @@ SignageOS is a Flask-based digital signage platform for managing screens, media 
 - Frontend: Jinja2 templates, Bootstrap 5, vanilla JavaScript
 - Storage: Local uploads and Cloudflare R2 support
 - Utilities: Pillow, pdf2image, pandas, xlsxwriter
+
+## Background Music Workflow
+
+1. Upload audio files (`.mp3` or `.wav`) to the Media Library.
+2. Create an Audio Sequence and arrange tracks in order.
+3. Set optional per-track trim start/end and fade in/out values.
+4. In Screen or Screen Group Layout Designer settings, select the desired background audio sequence.
+5. Player behavior:
+   - All zone media audio (video/YouTube) is muted while background music is active.
+   - Background sequence plays on a dedicated audio channel and follows sequence loop settings.
 
 ## Quick Start
 

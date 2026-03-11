@@ -11,9 +11,9 @@ from flask import send_file
 import subprocess  # nosec B404
 import imageio_ffmpeg
 import json
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlparse
 from datetime import datetime
-from flask import render_template, request, redirect, url_for, flash, jsonify, current_app
+from flask import render_template, request, redirect, url_for, flash, jsonify, current_app, abort
 from flask_login import login_required, current_user
 from app import db, socketio
 from app.main import main_bp
@@ -21,8 +21,16 @@ from werkzeug.utils import secure_filename
 from app.models import (Screen, ScreenGroup, Playlist,
                         PlaylistItem, Media, Ticker, User,
                         Department, MediaFolder, Survey,
-                        SurveyResponse, Template, ModerationItem, ActivityLog)
-from app.utils import process_upload, extract_youtube_id
+                        SurveyResponse, Template, ModerationItem, ActivityLog,
+                        MusicSequence, MusicSequenceItem)
+from app.utils import (
+    process_upload,
+    extract_youtube_id,
+    build_screen_access_token,
+    is_valid_screen_access_token,
+    build_template_access_token,
+    is_valid_template_access_token,
+)
 from app.activity import log_activity
 from werkzeug.security import generate_password_hash
 from collections import Counter
@@ -33,6 +41,26 @@ from config import Config
 
 TEMPLATE_MEDIA_PREFIX = "__TEMPLATE__:"
 DEFAULT_PAGE_SIZE = 12
+ALLOWED_USER_ROLES = {'uploader', 'dept_admin', 'super_admin'}
+
+
+def hash_password_secure(password: str) -> str:
+    return generate_password_hash(password, method='scrypt')
+
+
+def validate_password_strength(password: str):
+    value = (password or '').strip()
+    if len(value) < 10:
+        return "Password must be at least 10 characters."
+    if not re.search(r'[A-Z]', value):
+        return "Password must include at least one uppercase letter."
+    if not re.search(r'[a-z]', value):
+        return "Password must include at least one lowercase letter."
+    if not re.search(r'\d', value):
+        return "Password must include at least one number."
+    if not re.search(r'[^A-Za-z0-9]', value):
+        return "Password must include at least one symbol."
+    return None
 
 def secure_filename_arabic(filename):
     # 1. Replace spaces and multiple underscores with a single underscore
@@ -95,13 +123,17 @@ def get_file_type(filename):
     ext = filename.rsplit('.', 1)[1].lower() if '.' in filename else ''
     if ext in ['jpg', 'jpeg', 'png', 'gif', 'webp']: return 'image'
     if ext in ['mp4', 'mov', 'webm']: return 'video'
+    if ext in ['mp3', 'wav']: return 'audio'
     if ext in ['pdf']: return 'pdf'
     if ext in ['ttf', 'otf', 'woff', 'woff2']: return 'font'
     return 'unknown'
 
 @main_bp.context_processor
 def inject_config():
-    return dict(r2_domain=Config.R2_PUBLIC_DOMAIN)
+    return dict(
+        r2_domain=Config.R2_PUBLIC_DOMAIN,
+        player_url_for_screen=player_url_for_screen,
+    )
 
 # ========================================================
 #  HELPERS: PERMISSION & SCOPE CHECKERS
@@ -217,6 +249,70 @@ def get_selectable_surveys(active_only=False):
         query = query.filter_by(active=True)
     return query
 
+def get_authorized_music_sequences():
+    return apply_moderation_visibility(get_authorized_query(MusicSequence), MusicSequence, 'music_sequence')
+
+def get_assignable_music_sequences():
+    return apply_pending_entity_exclusion(get_authorized_music_sequences(), MusicSequence, 'music_sequence')
+
+def get_authorized_audio_media():
+    return get_authorized_media().filter(Media.file_type == 'audio')
+
+def normalize_external_web_url(raw_url):
+    value = (raw_url or '').strip()
+    if not value or len(value) > 2048:
+        return None
+    if any(ch in value for ch in ['\r', '\n', '\t']):
+        return None
+    parsed = urlparse(value)
+    if parsed.scheme not in ['http', 'https']:
+        return None
+    if not parsed.netloc:
+        return None
+    return parsed.geturl()
+
+def build_template_public_url(template_obj, rev=None, external=True):
+    params = {
+        'id': template_obj.id,
+        'token': build_template_access_token(template_obj),
+        '_external': external
+    }
+    if rev is not None:
+        params['rev'] = rev
+    return url_for('main.render_template_public', **params)
+
+def resolve_screen_by_identifier(screen_identifier):
+    screen = Screen.query.filter_by(slug=screen_identifier).first()
+    if not screen and str(screen_identifier).isdigit():
+        screen = Screen.query.get(int(screen_identifier))
+    return screen
+
+
+def user_can_access_screen(screen):
+    if not screen or not current_user.is_authenticated:
+        return False
+    return get_authorized_query(Screen).filter_by(id=screen.id).first() is not None
+
+
+def user_can_access_template(template):
+    if not template or not current_user.is_authenticated:
+        return False
+    return get_authorized_templates().filter_by(id=template.id).first() is not None
+
+
+def initial_media_status_for_user():
+    return 'approved' if current_user.role in ['super_admin', 'dept_admin'] else 'pending'
+
+def player_url_for_screen(screen, external=False):
+    if not screen:
+        return "#"
+    return url_for(
+        'main.player',
+        screen_identifier=screen.slug,
+        token=build_screen_access_token(screen),
+        _external=external
+    )
+
 def _safe_int(value):
     try:
         return int(value)
@@ -234,6 +330,12 @@ def sanitize_zone_map_assignments(zone_map):
         cleaned[key] = parsed if parsed and parsed in allowed_playlist_ids else ""
 
     return cleaned, _safe_int(cleaned.get("zone_1"))
+
+def sanitize_music_sequence_assignment(raw_value):
+    parsed = _safe_int(raw_value)
+    if not parsed:
+        return None
+    return parsed if get_assignable_music_sequences().filter_by(id=parsed).first() else None
 
 def check_survey_permission(survey):
     if current_user.role == 'super_admin':
@@ -430,6 +532,8 @@ def allowed_file(file_obj, original_filename):
         'mp4': ['video/mp4'],
         'mov': ['video/quicktime'],
         'webm': ['video/webm'],
+        'mp3': ['audio/mpeg', 'audio/mp3', 'audio/mpeg3', 'audio/x-mpeg-3'],
+        'wav': ['audio/wav', 'audio/x-wav', 'audio/wave', 'audio/vnd.wave'],
         'pdf': ['application/pdf']
     }
 
@@ -440,19 +544,57 @@ def allowed_file(file_obj, original_filename):
 
     return True
 
+def allowed_font_file(file_obj, original_filename):
+    if '.' not in original_filename:
+        return False
+
+    ext = original_filename.rsplit('.', 1)[1].lower()
+    if ext not in {'ttf', 'otf', 'woff', 'woff2'}:
+        return False
+
+    header = file_obj.read(4096)
+    file_obj.seek(0)
+    if not header:
+        return False
+
+    # Signature checks first (most reliable for font formats).
+    if ext == 'ttf' and not header.startswith(b'\x00\x01\x00\x00'):
+        return False
+    if ext == 'otf' and not header.startswith(b'OTTO'):
+        return False
+    if ext == 'woff' and not header.startswith(b'wOFF'):
+        return False
+    if ext == 'woff2' and not header.startswith(b'wOF2'):
+        return False
+
+    # MIME sniffing as additional defense (tolerate generic octet-stream for some environments).
+    try:
+        actual_mime = magic.from_buffer(header, mime=True)
+    except Exception:
+        actual_mime = ''
+
+    mime_map = {
+        'ttf': {'font/ttf', 'application/x-font-ttf', 'application/octet-stream'},
+        'otf': {'font/otf', 'application/x-font-opentype', 'application/octet-stream'},
+        'woff': {'font/woff', 'application/font-woff', 'application/octet-stream'},
+        'woff2': {'font/woff2', 'application/font-woff2', 'application/octet-stream'},
+    }
+    return actual_mime in mime_map.get(ext, set())
+
 @main_bp.route('/upload', methods=['POST'])
 @login_required
 def upload():
     folder_id = request.form.get('folder_id')
     folder_id = int(folder_id) if folder_id else None
+    is_ajax_upload = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+    redirect_url = url_for('main.library', folder_id=folder_id)
     
     # 1. Determine Moderation Status based on Role
-    if current_user.role in ['super_admin', 'dept_admin']:
-        initial_status = 'approved'
+    initial_status = initial_media_status_for_user()
+    if initial_status == 'approved':
         success_msg = "Content is now live in the library."
     else:
-        initial_status = 'pending'
-        success_msg = "Content has been submitted for admin approval."
+        success_msg = "Content was sent to moderation for admin approval."
 
     processed_count = 0
     upload_type = None
@@ -465,8 +607,11 @@ def upload():
         
         # Check if user clicked upload without selecting anything
         if not files or files[0].filename == '':
-            flash("No files selected. Please choose a file to upload.", "warning")
-            return redirect(url_for('main.library', folder_id=folder_id))
+            msg = "No files selected. Please choose a file to upload."
+            flash(msg, "warning")
+            if is_ajax_upload:
+                return jsonify({'status': 'warning', 'message': msg, 'redirect': redirect_url}), 400
+            return redirect(redirect_url)
 
         temp_dir = os.path.join(current_app.config['BASE_DIR'], 'temp_processing')
         os.makedirs(temp_dir, exist_ok=True)
@@ -548,7 +693,9 @@ def upload():
     elif 'youtube_url' in request.form:
         upload_type = "YouTube Video"
         url = request.form.get('youtube_url')
-        name = request.form.get('youtube_name', 'YouTube Video')
+        name = secure_filename_arabic(request.form.get('youtube_name', 'YouTube Video') or '')
+        if not name:
+            name = 'YouTube_Video'
         video_id = extract_youtube_id(url)
         
         if video_id:
@@ -572,11 +719,14 @@ def upload():
     elif 'url' in request.form:
         upload_type = "Website"
         web_url = request.form.get('url')
-        name = request.form.get('url_name', 'Website Link')
-        
-        if web_url:
+        name = secure_filename_arabic(request.form.get('url_name', 'Website Link') or '')
+        if not name:
+            name = 'Website_Link'
+
+        sanitized_url = normalize_external_web_url(web_url)
+        if sanitized_url:
             new_media = Media(
-                filename=web_url, 
+                filename=sanitized_url,
                 name=name,
                 file_type='web', 
                 size=0, 
@@ -588,6 +738,8 @@ def upload():
             db.session.commit()
             processed_count = 1
             uploaded_names.append(name)
+        elif web_url:
+            flash("Invalid website URL. Only full http/https links are allowed.", "danger")
         else:
             flash("Website URL cannot be empty.", "danger")
 
@@ -595,7 +747,9 @@ def upload():
     elif 'qr_data' in request.form:
         upload_type = "QR Code"
         qr_data = request.form.get('qr_data')
-        name = request.form.get('qr_name', 'QR Code')
+        name = secure_filename_arabic(request.form.get('qr_name', 'QR Code') or '')
+        if not name:
+            name = 'QR_Code'
 
         if qr_data:
             new_media = Media(
@@ -616,6 +770,7 @@ def upload():
 
     # --- FINAL NOTIFICATIONS ---
     if processed_count > 0:
+        success_flash = f"Success! {processed_count} {upload_type} added. {success_msg}"
         audit_action('media.upload', details={
             'upload_type': upload_type,
             'count': processed_count,
@@ -625,12 +780,17 @@ def upload():
         })
         # Trigger real-time UI updates for admins
         socketio.emit('update_moderation_count')
-        flash(f"Success! {processed_count} {upload_type} added. {success_msg}", "success")
+        flash(success_flash, "success")
+        if is_ajax_upload:
+            return jsonify({'status': 'success', 'message': success_flash, 'redirect': redirect_url})
     elif upload_type == "Files" and processed_count == 0:
         # This triggers if files were sent but all were blocked by security filters
-        flash("No items were added to the library due to security or processing errors.", "warning")
+        warning_flash = "No items were added to the library due to security or processing errors."
+        flash(warning_flash, "warning")
+        if is_ajax_upload:
+            return jsonify({'status': 'warning', 'message': warning_flash, 'redirect': redirect_url}), 400
 
-    return redirect(url_for('main.library', folder_id=folder_id))
+    return redirect(redirect_url)
 
 def get_authorized_folders():
     """Returns a Query for Folders filtered by Role & Department."""
@@ -658,6 +818,9 @@ def create_folder():
         
         # --- PREVENT DUPLICATE FOLDER NAMES ---
         base_name = secure_filename_arabic(name)
+        if not base_name:
+            flash("Invalid folder name.", "warning")
+            return redirect(url_for('main.library', folder_id=parent_id))
         final_name = base_name
         counter = 1
         while MediaFolder.query.filter_by(parent_id=parent_id, name=final_name).first():
@@ -712,7 +875,17 @@ def rename_media(id):
     if new_url and media.file_type in ['web', 'youtube', 'qr']:
         if media.file_type == 'youtube':
             vid_id = extract_youtube_id(new_url)
-            if vid_id: media.filename = vid_id
+            if vid_id:
+                media.filename = vid_id
+            else:
+                flash("Invalid YouTube URL.", "danger")
+                return redirect(url_for('main.library', folder_id=media.folder_id))
+        elif media.file_type == 'web':
+            normalized = normalize_external_web_url(new_url)
+            if not normalized:
+                flash("Invalid website URL. Only full http/https links are allowed.", "danger")
+                return redirect(url_for('main.library', folder_id=media.folder_id))
+            media.filename = normalized
         else:
             media.filename = new_url
 
@@ -724,7 +897,7 @@ def rename_media(id):
         'old_value': old_filename,
         'new_value': media.filename
     })
-    flash("Item updated.", "success")
+    flash("Media item renamed successfully.", "success")
     return redirect(url_for('main.library', folder_id=media.folder_id))
 
 @main_bp.route('/media/move', methods=['POST'])
@@ -790,6 +963,7 @@ def bulk_delete_media():
                 target_folder_id = media.folder_id
                 
             PlaylistItem.query.filter_by(media_id=media.id).delete()
+            MusicSequenceItem.query.filter_by(media_id=media.id).delete()
             
             if media.file_type not in ['web', 'youtube']:
                 delete_file_from_r2(media.filename)
@@ -813,13 +987,14 @@ def delete_media(id):
     if not check_media_permission(media):
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return jsonify({'error': 'Permission denied'}), 403
-        flash("Permission denied.", "danger")
+        flash("You don't have permission to perform this action.", "danger")
         return redirect(url_for('main.library'))
 
     # --- Store the folder_id before deleting the record ---
     target_folder_id = media.folder_id
 
     PlaylistItem.query.filter_by(media_id=media.id).delete()
+    MusicSequenceItem.query.filter_by(media_id=media.id).delete()
 
     if media.file_type not in ['web', 'youtube']:
         delete_file_from_r2(media.filename)
@@ -830,9 +1005,9 @@ def delete_media(id):
     socketio.emit('playlist_update')
 
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or request.is_json:
-        return jsonify({'status': 'success', 'message': 'Item deleted'})
+        return jsonify({'status': 'success', 'message': 'Media item deleted.'})
 
-    flash("Item deleted.", "success")
+    flash("Media item deleted.", "success")
 
     return redirect(url_for('main.library', folder_id=target_folder_id))
 
@@ -866,10 +1041,10 @@ def library():
     
     if search_query:
         folders = [] # Hide folders during deep search to keep UI clean
-        current_folder = MediaFolder.query.get(folder_id) if folder_id else None
+        current_folder = folder_query.filter_by(id=folder_id).first() if folder_id else None
         parent_id = current_folder.parent_id if current_folder else None
     elif folder_id:
-        current_folder = MediaFolder.query.get_or_404(folder_id)
+        current_folder = folder_query.filter_by(id=folder_id).first_or_404()
         # Show subfolders of current folder that user is allowed to see
         folders = folder_query.filter_by(parent_id=folder_id).order_by(MediaFolder.name.asc()).all()
         parent_id = current_folder.parent_id
@@ -952,7 +1127,7 @@ def api_media_library_browser():
         if folder_id:
             media_query = media_query.filter(Media.folder_id.in_(get_folder_tree_ids(folder_id)))
         folders = []
-        current_folder = MediaFolder.query.get(folder_id) if folder_id else None
+        current_folder = folder_query.filter_by(id=folder_id).first() if folder_id else None
     elif folder_id:
         current_folder = folder_query.filter_by(id=folder_id).first_or_404()
         media_query = media_query.filter(Media.folder_id == folder_id)
@@ -985,9 +1160,13 @@ def api_media_library_upload():
     folder_id = request.form.get('folder_id', type=int)
     images_only = request.form.get('images_only') in ['1', 'true', 'True']
     file_obj = request.files.get('file')
+    initial_status = initial_media_status_for_user()
 
     if not file_obj:
         return jsonify({'status': 'error', 'message': 'No file provided'}), 400
+
+    if not allowed_file(file_obj, file_obj.filename or ''):
+        return jsonify({'status': 'error', 'message': 'Unsupported or invalid file format'}), 400
 
     if folder_id:
         get_authorized_folders().filter_by(id=folder_id).first_or_404()
@@ -1021,15 +1200,18 @@ def api_media_library_upload():
             file_type=file_type,
             folder_id=folder_id,
             uploaded_by=current_user.id,
-            status='approved',
+            status=initial_status,
             size=file_size
         )
         db.session.add(new_media)
         db.session.commit()
         audit_action('media.upload.modal', details={'media_id': new_media.id, 'folder_id': folder_id, 'file_type': file_type})
+        if initial_status != 'approved':
+            socketio.emit('update_moderation_count')
 
         return jsonify({
             'status': 'success',
+            'pending_moderation': initial_status != 'approved',
             'media': {
                 'id': new_media.id,
                 'name': new_media.name,
@@ -1041,7 +1223,8 @@ def api_media_library_upload():
         })
     except Exception as e:
         db.session.rollback()
-        return jsonify({'status': 'error', 'message': str(e)}), 500
+        current_app.logger.exception("Global media library upload failed")
+        return jsonify({'status': 'error', 'message': 'Upload failed due to server error.'}), 500
     finally:
         if os.path.exists(temp_path):
             os.remove(temp_path)
@@ -1098,13 +1281,15 @@ def rename_folder(id):
         flash("Permission Denied.", "danger")
         return redirect(url_for('main.library', folder_id=folder.parent_id))
     
-    new_name = request.form.get('name')
+    new_name = secure_filename_arabic(request.form.get('name') or '')
     if new_name:
         old_name = folder.name
         folder.name = new_name
         db.session.commit()
         audit_action('media.folder.rename', details={'folder_id': folder.id, 'old_name': old_name, 'new_name': folder.name})
         flash("Folder renamed.", "success")
+    else:
+        flash("Invalid folder name.", "warning")
     
     return redirect(url_for('main.library', folder_id=folder.parent_id))
 
@@ -1129,6 +1314,7 @@ def delete_folder_contents(folder):
             
         # Clean up Playlist references
         PlaylistItem.query.filter_by(media_id=m.id).delete()
+        MusicSequenceItem.query.filter_by(media_id=m.id).delete()
         
         # Delete the Media record
         db.session.delete(m)
@@ -1245,7 +1431,7 @@ def playlists_view():
 def manage_playlist(id):
     playlist = get_authorized_query(Playlist).filter_by(id=id).first_or_404()
 
-    library_media = get_authorized_media().order_by(Media.created_at.desc()).all()
+    library_media = get_authorized_media().filter(Media.file_type != 'audio').order_by(Media.created_at.desc()).all()
     surveys = get_selectable_surveys(active_only=True).order_by(Survey.created_at.desc()).all()
     templates = get_selectable_templates().order_by(Template.created_at.desc()).all()
 
@@ -1320,7 +1506,7 @@ def save_playlist(id):
             if not template_obj:
                 continue
 
-            template_url = url_for('main.render_template_public', id=template_obj.id, _external=True)
+            template_url = build_template_public_url(template_obj, external=True)
             template_media = Media.query.filter(
                 Media.name.like(f"{TEMPLATE_MEDIA_PREFIX}{template_obj.id}:%")
             ).first()
@@ -1388,7 +1574,8 @@ def save_playlist(id):
     db.session.commit()
     audit_action('playlist.save_sequence', details={'playlist_id': playlist.id, 'items_count': len(validated)})
     socketio.emit('playlist_update')
-    return jsonify({'status': 'success'})
+    flash("Playlist changes saved.", "success")
+    return jsonify({'status': 'success', 'message': 'Playlist changes saved.'})
 
 @main_bp.route('/playlist/reorder', methods=['POST'])
 @login_required
@@ -1501,7 +1688,7 @@ def update_playlist_details(id):
 @main_bp.route('/api/playlist/thumbnail/<int:playlist_id>')
 @login_required
 def get_playlist_thumbnail(playlist_id):
-    pl = Playlist.query.get_or_404(playlist_id)
+    pl = get_authorized_query(Playlist).filter_by(id=playlist_id).first_or_404()
     if not pl.items: return jsonify({'url': None, 'type': 'none'})
     
     item = sorted(pl.items, key=lambda x: x.item_order)[0]
@@ -1516,6 +1703,227 @@ def get_playlist_thumbnail(playlist_id):
             return jsonify({'url': f"https://img.youtube.com/vi/{item.media.filename}/mqdefault.jpg", 'type': 'youtube'})
             
     return jsonify({'url': None, 'type': 'unknown'})
+
+# =======================
+# MUSIC SEQUENCE LOGIC (BACKGROUND AUDIO)
+# =======================
+@main_bp.route('/create_music_sequence', methods=['POST'])
+@login_required
+def create_music_sequence():
+    name = (request.form.get('name') or '').strip()
+    if not name:
+        return redirect(url_for('main.music_sequences_view'))
+
+    dept_id = current_user.department_id if current_user.role != 'super_admin' else None
+    sequence = MusicSequence(
+        name=name,
+        department_id=dept_id,
+        created_by=current_user.id,
+        loop_enabled=True
+    )
+    db.session.add(sequence)
+    db.session.commit()
+    create_moderation_item('music_sequence', sequence.id)
+    db.session.commit()
+    audit_action('music_sequence.create', details={'music_sequence_id': sequence.id, 'name': sequence.name})
+    if current_user.role in ['super_admin', 'dept_admin']:
+        flash(f"Music sequence '{name}' created.", "success")
+    else:
+        socketio.emit('update_moderation_count')
+        flash(f"Music sequence '{name}' submitted for moderation.", "info")
+    return redirect(url_for('main.manage_music_sequence', id=sequence.id))
+
+@main_bp.route('/music-sequences')
+@login_required
+def music_sequences_view():
+    page = request.args.get('page', 1, type=int)
+    search_query = request.args.get('q', '').strip()
+
+    query = get_authorized_music_sequences()
+    if search_query:
+        query = query.filter(MusicSequence.name.ilike(f"%{search_query}%"))
+
+    pagination = query.order_by(MusicSequence.id.desc()).paginate(
+        page=page,
+        per_page=DEFAULT_PAGE_SIZE,
+        error_out=False
+    )
+    sequences = pagination.items
+
+    return render_template(
+        'dashboard/music_sequences.html',
+        sequences=sequences,
+        sequences_total=pagination.total,
+        sequences_pagination=pagination,
+        search_query=search_query
+    )
+
+@main_bp.route('/manage_music_sequence/<int:id>', methods=['GET'])
+@login_required
+def manage_music_sequence(id):
+    sequence = get_authorized_music_sequences().filter_by(id=id).first_or_404()
+    audio_media = get_authorized_audio_media().order_by(Media.created_at.desc()).all()
+
+    return render_template(
+        'dashboard/music_sequence_manage.html',
+        sequence=sequence,
+        media=audio_media
+    )
+
+def _parse_non_negative_float(value, default=0.0):
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(parsed, 0.0)
+
+def _parse_optional_float(value):
+    if value in [None, '']:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+def _bool_from_any(value, default=True):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ['1', 'true', 'yes', 'on']
+
+@main_bp.route('/music_sequence/save/<int:id>', methods=['POST'])
+@login_required
+def save_music_sequence(id):
+    sequence = get_authorized_music_sequences().filter_by(id=id).first_or_404()
+    payload = request.get_json(silent=True) or {}
+    items = payload.get('items', [])
+
+    if not isinstance(items, list):
+        return jsonify({'status': 'error', 'message': 'Invalid items payload.'}), 400
+
+    audio_lookup = {m.id: m for m in get_authorized_audio_media().all()}
+    validated = []
+
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+
+        media_id = _safe_int(raw.get('media_id'))
+        media_obj = audio_lookup.get(media_id) if media_id else None
+        if not media_obj:
+            continue
+
+        start_offset = _parse_non_negative_float(raw.get('start_offset_sec'), 0.0)
+        end_offset = _parse_optional_float(raw.get('end_offset_sec'))
+        if end_offset is not None and end_offset <= start_offset:
+            end_offset = None
+
+        fade_in = _parse_non_negative_float(raw.get('fade_in_sec'), 0.0)
+        fade_out = _parse_non_negative_float(raw.get('fade_out_sec'), 0.0)
+        if end_offset is not None:
+            trimmed_span = max(end_offset - start_offset, 0.0)
+            fade_in = min(fade_in, trimmed_span)
+            fade_out = min(fade_out, trimmed_span)
+            if (fade_in + fade_out) > trimmed_span:
+                fade_out = max(0.0, trimmed_span - fade_in)
+
+        validated.append({
+            'media_id': media_obj.id,
+            'start_offset_sec': start_offset,
+            'end_offset_sec': end_offset,
+            'fade_in_sec': fade_in,
+            'fade_out_sec': fade_out
+        })
+
+    loop_enabled = _bool_from_any(payload.get('loop_enabled'), default=True)
+
+    # Non-admin edits are staged for moderation.
+    if current_user.role not in ['super_admin', 'dept_admin']:
+        create_moderation_item(
+            'music_sequence',
+            sequence.id,
+            force_for_admin=True,
+            payload_json={
+                'mode': 'update',
+                'items': validated,
+                'loop_enabled': loop_enabled
+            }
+        )
+        db.session.commit()
+        audit_action('music_sequence.save.pending', details={
+            'music_sequence_id': sequence.id,
+            'items_count': len(validated),
+            'loop_enabled': loop_enabled
+        })
+        socketio.emit('update_moderation_count')
+        flash("Music sequence changes submitted for moderation approval.", "info")
+        return jsonify({
+            'status': 'success',
+            'pending_moderation': True,
+            'message': 'Music sequence changes submitted for moderation approval.'
+        })
+
+    MusicSequenceItem.query.filter_by(music_sequence_id=sequence.id).delete()
+    for idx, item in enumerate(validated, start=1):
+        db.session.add(MusicSequenceItem(
+            music_sequence_id=sequence.id,
+            media_id=item['media_id'],
+            item_order=idx,
+            start_offset_sec=item['start_offset_sec'],
+            end_offset_sec=item['end_offset_sec'],
+            fade_in_sec=item['fade_in_sec'],
+            fade_out_sec=item['fade_out_sec']
+        ))
+
+    sequence.loop_enabled = loop_enabled
+
+    db.session.commit()
+    audit_action('music_sequence.save', details={
+        'music_sequence_id': sequence.id,
+        'items_count': len(validated),
+        'loop_enabled': sequence.loop_enabled
+    })
+    socketio.emit('playlist_update')
+    flash("Music sequence saved.", "success")
+    return jsonify({'status': 'success', 'message': 'Music sequence saved.'})
+
+@main_bp.route('/music_sequence/update/<int:id>', methods=['POST'])
+@login_required
+def update_music_sequence_details(id):
+    sequence = get_authorized_music_sequences().filter_by(id=id).first_or_404()
+    new_name = (request.form.get('name') or '').strip()
+    if new_name:
+        old_name = sequence.name
+        sequence.name = new_name
+        db.session.commit()
+        audit_action('music_sequence.rename', details={
+            'music_sequence_id': sequence.id,
+            'old_name': old_name,
+            'new_name': sequence.name
+        })
+        flash("Music sequence renamed.", "success")
+    return redirect(url_for('main.music_sequences_view'))
+
+@main_bp.route('/music_sequence/delete/<int:id>', methods=['POST'])
+@login_required
+def delete_music_sequence(id):
+    if not can_manage_infrastructure():
+        flash("Access Denied.", "danger")
+        return redirect(url_for('main.music_sequences_view'))
+
+    sequence = get_authorized_music_sequences().filter_by(id=id).first_or_404()
+    sequence_name = sequence.name
+
+    Screen.query.filter_by(music_sequence_id=sequence.id).update(dict(music_sequence_id=None))
+    ScreenGroup.query.filter_by(music_sequence_id=sequence.id).update(dict(music_sequence_id=None))
+
+    db.session.delete(sequence)
+    db.session.commit()
+    audit_action('music_sequence.delete', details={'music_sequence_id': id, 'name': sequence_name})
+    socketio.emit('playlist_update')
+    flash(f"Music sequence '{sequence_name}' deleted and unassigned.", "success")
+    return redirect(url_for('main.music_sequences_view'))
 
 # =======================
 # SCREEN & GROUP LOGIC (SECURED)
@@ -1551,6 +1959,7 @@ def screens_view():
         
     groups = get_assignable_groups().all()
     playlists = get_assignable_playlists().all()
+    music_sequences = get_assignable_music_sequences().all()
     screen_moderation = get_entity_moderation_map('screen')
     return render_template(
         'dashboard/screens.html',
@@ -1560,6 +1969,7 @@ def screens_view():
         search_query=search_query,
         groups=groups,
         playlists=playlists,
+        music_sequences=music_sequences,
         screen_moderation=screen_moderation
     )
 
@@ -1578,6 +1988,7 @@ def groups_view():
     )
     groups = groups_pagination.items
     playlists = get_assignable_playlists().all()
+    music_sequences = get_assignable_music_sequences().all()
     now = datetime.utcnow()
     for g in groups:
         for s in g.screens:
@@ -1590,6 +2001,7 @@ def groups_view():
         groups_pagination=groups_pagination,
         search_query=search_query,
         playlists=playlists,
+        music_sequences=music_sequences,
         group_moderation=group_moderation
     )
 
@@ -1664,8 +2076,10 @@ def add_screen():
         create_moderation_item('screen', new_screen.id, force_for_admin=(current_user.role == 'dept_admin'))
         db.session.commit()
         socketio.emit('update_moderation_count')
-        
-        flash(f"Screen created! Player URL: .../play/{final_slug}", "success")
+        if current_user.role == 'dept_admin':
+            flash(f"Screen '{new_screen.name}' created and submitted for moderation.", "info")
+        else:
+            flash(f"Screen '{new_screen.name}' created. Use the screen menu to open/copy its secure player URL.", "success")
         
     return redirect(request.referrer or url_for('main.dashboard'))
 
@@ -1678,6 +2092,7 @@ def update_screen_details(id):
     group_id = _safe_int(group_id_raw) if group_id_raw else None
     if group_id and not get_assignable_groups().filter_by(id=group_id).first():
         group_id = None
+    music_sequence_id = sanitize_music_sequence_assignment(request.form.get('music_sequence_id'))
 
     global_vol = screen.volume if screen.volume is not None else 100
     gv_raw = request.form.get('global_volume')
@@ -1699,6 +2114,7 @@ def update_screen_details(id):
         layout_config = None
         zone_map = None
         legacy_playlist_id = None
+        music_sequence_id = None
     else:
         layout_json = request.form.get('layout_config_json')
         if layout_json:
@@ -1726,7 +2142,8 @@ def update_screen_details(id):
             'resolution': resolution,
             'layout_config': layout_config,
             'zone_map': zone_map,
-            'playlist_id': legacy_playlist_id
+            'playlist_id': legacy_playlist_id,
+            'music_sequence_id': music_sequence_id
         }
         create_moderation_item('screen', screen.id, force_for_admin=True, payload_json=payload)
         db.session.commit()
@@ -1743,6 +2160,7 @@ def update_screen_details(id):
     screen.layout_config = layout_config
     screen.zone_map = zone_map
     screen.playlist_id = legacy_playlist_id
+    screen.music_sequence_id = music_sequence_id
 
     db.session.commit()
     audit_action('screen.update', details={'screen_id': screen.id, 'name': screen.name, 'group_id': screen.group_id})
@@ -1782,6 +2200,10 @@ def add_group():
         create_moderation_item('screen_group', new_group.id, force_for_admin=(current_user.role == 'dept_admin'))
         db.session.commit()
         socketio.emit('update_moderation_count')
+        if current_user.role == 'dept_admin':
+            flash(f"Group '{new_group.name}' created and submitted for moderation.", "info")
+        else:
+            flash(f"Group '{new_group.name}' created.", "success")
         
     return redirect(request.referrer or url_for('main.dashboard'))
 
@@ -1801,6 +2223,7 @@ def update_group_details(id):
         except ValueError:
             pass
     volume_override = ('volume_override' in request.form)
+    music_sequence_id = sanitize_music_sequence_assignment(request.form.get('music_sequence_id'))
 
     layout_config = group.layout_config
     layout_json = request.form.get('layout_config_json')
@@ -1830,7 +2253,8 @@ def update_group_details(id):
             'volume_override': volume_override,
             'layout_config': layout_config,
             'zone_map': zone_map,
-            'playlist_id': legacy_playlist_id
+            'playlist_id': legacy_playlist_id,
+            'music_sequence_id': music_sequence_id
         }
         create_moderation_item('screen_group', group.id, force_for_admin=True, payload_json=payload)
         db.session.commit()
@@ -1846,6 +2270,7 @@ def update_group_details(id):
     group.layout_config = layout_config
     group.zone_map = zone_map
     group.playlist_id = legacy_playlist_id
+    group.music_sequence_id = music_sequence_id
 
     db.session.commit()
     audit_action('group.update', details={'group_id': group.id, 'name': group.name})
@@ -1956,6 +2381,7 @@ def moderation():
     pending_templates = []
     pending_screens = []
     pending_groups = []
+    pending_music_sequences = []
 
     for item in pending_items:
         if item.entity_type == 'playlist':
@@ -1973,6 +2399,9 @@ def moderation():
         elif item.entity_type == 'screen_group':
             entity = ScreenGroup.query.get(item.entity_id)
             if entity: pending_groups.append((item, entity))
+        elif item.entity_type == 'music_sequence':
+            entity = MusicSequence.query.get(item.entity_id)
+            if entity: pending_music_sequences.append((item, entity))
 
     def sort_pending_pairs(pairs):
         if sort_by == 'user':
@@ -1992,6 +2421,7 @@ def moderation():
     pending_templates = sort_pending_pairs(pending_templates)
     pending_screens = sort_pending_pairs(pending_screens)
     pending_groups = sort_pending_pairs(pending_groups)
+    pending_music_sequences = sort_pending_pairs(pending_music_sequences)
 
     return render_template(
         'dashboard/moderation.html',
@@ -2001,6 +2431,7 @@ def moderation():
         pending_templates=pending_templates,
         pending_screens=pending_screens,
         pending_groups=pending_groups,
+        pending_music_sequences=pending_music_sequences,
         current_sort=sort_by
     )
 
@@ -2079,6 +2510,7 @@ def reject_media(id):
     if not can_manage_infrastructure(): return redirect(url_for('main.dashboard'))
     media = Media.query.get_or_404(id)
     PlaylistItem.query.filter_by(media_id=media.id).delete()
+    MusicSequenceItem.query.filter_by(media_id=media.id).delete()
     db.session.delete(media)
     db.session.commit()
     audit_action('moderation.media.reject', details={'media_id': media.id, 'name': media.filename})
@@ -2096,7 +2528,8 @@ def approve_entity(entity_type, entity_id):
         'survey': Survey,
         'template': Template,
         'screen': Screen,
-        'screen_group': ScreenGroup
+        'screen_group': ScreenGroup,
+        'music_sequence': MusicSequence
     }
     if entity_type not in allowed_types:
         flash("Invalid moderation item.", "danger")
@@ -2118,6 +2551,7 @@ def approve_entity(entity_type, entity_id):
             entity.layout_config = payload.get('layout_config')
             entity.zone_map = payload.get('zone_map')
             entity.playlist_id = payload.get('playlist_id')
+            entity.music_sequence_id = payload.get('music_sequence_id')
     elif entity_type == 'screen_group':
         entity = ScreenGroup.query.get(entity_id)
         if entity and moderation_item.payload_json and moderation_item.payload_json.get('mode') == 'update':
@@ -2129,6 +2563,40 @@ def approve_entity(entity_type, entity_id):
             entity.layout_config = payload.get('layout_config')
             entity.zone_map = payload.get('zone_map')
             entity.playlist_id = payload.get('playlist_id')
+            entity.music_sequence_id = payload.get('music_sequence_id')
+    elif entity_type == 'music_sequence':
+        entity = MusicSequence.query.get(entity_id)
+        if entity and moderation_item.payload_json and moderation_item.payload_json.get('mode') == 'update':
+            payload = moderation_item.payload_json
+            items = payload.get('items') or []
+            MusicSequenceItem.query.filter_by(music_sequence_id=entity.id).delete()
+            for idx, raw in enumerate(items, start=1):
+                media_id = _safe_int((raw or {}).get('media_id'))
+                media_obj = Media.query.get(media_id) if media_id else None
+                if not media_obj or media_obj.file_type != 'audio' or media_obj.status != 'approved':
+                    continue
+                start_offset = _parse_non_negative_float(raw.get('start_offset_sec'), 0.0)
+                end_offset = _parse_optional_float(raw.get('end_offset_sec'))
+                if end_offset is not None and end_offset <= start_offset:
+                    end_offset = None
+                fade_in = _parse_non_negative_float(raw.get('fade_in_sec'), 0.0)
+                fade_out = _parse_non_negative_float(raw.get('fade_out_sec'), 0.0)
+                if end_offset is not None:
+                    trimmed_span = max(end_offset - start_offset, 0.0)
+                    fade_in = min(fade_in, trimmed_span)
+                    fade_out = min(fade_out, trimmed_span)
+                    if (fade_in + fade_out) > trimmed_span:
+                        fade_out = max(0.0, trimmed_span - fade_in)
+                db.session.add(MusicSequenceItem(
+                    music_sequence_id=entity.id,
+                    media_id=media_id,
+                    item_order=idx,
+                    start_offset_sec=start_offset,
+                    end_offset_sec=end_offset,
+                    fade_in_sec=fade_in,
+                    fade_out_sec=fade_out
+                ))
+            entity.loop_enabled = _bool_from_any(payload.get('loop_enabled'), default=entity.loop_enabled)
 
     moderation_item.status = 'approved'
     moderation_item.reviewed_by = current_user.id
@@ -2179,6 +2647,12 @@ def reject_entity(entity_type, entity_id):
         entity = ScreenGroup.query.get(entity_id)
         if entity and not (moderation_item.payload_json and moderation_item.payload_json.get('mode') == 'update'):
             Screen.query.filter_by(group_id=entity.id).update(dict(group_id=None))
+            db.session.delete(entity)
+    elif entity_type == 'music_sequence':
+        entity = MusicSequence.query.get(entity_id)
+        if entity and not (moderation_item.payload_json and moderation_item.payload_json.get('mode') == 'update'):
+            Screen.query.filter_by(music_sequence_id=entity.id).update(dict(music_sequence_id=None))
+            ScreenGroup.query.filter_by(music_sequence_id=entity.id).update(dict(music_sequence_id=None))
             db.session.delete(entity)
     else:
         flash("Invalid moderation item.", "danger")
@@ -2272,7 +2746,11 @@ def create_template():
     audit_action('template.create', details={'template_id': new_template.id, 'name': new_template.name})
     create_moderation_item('template', new_template.id)
     db.session.commit()
-    socketio.emit('update_moderation_count')
+    if current_user.role in ['super_admin', 'dept_admin']:
+        flash(f"Template '{new_template.name}' created.", "success")
+    else:
+        socketio.emit('update_moderation_count')
+        flash(f"Template '{new_template.name}' submitted for moderation approval.", "info")
     return redirect(url_for('main.edit_template', id=new_template.id))
 
 @main_bp.route('/templates/edit/<int:id>')
@@ -2346,7 +2824,7 @@ def get_template_library_images():
         
     images = m_query.order_by(Media.created_at.desc()).all()
     
-    current_folder = MediaFolder.query.get(folder_id) if folder_id else None
+    current_folder = f_query.filter_by(id=folder_id).first() if folder_id else None
 
     return jsonify({
         'status': 'success',
@@ -2366,10 +2844,17 @@ def get_template_library_images():
 @login_required
 def upload_template_async(id):
     """AJAX upload that doesn't refresh the page. Saves to Templates -> Assets folder."""
+    temp_path = None
     try:
+        initial_status = initial_media_status_for_user()
         template = get_authorized_templates().filter_by(id=id).first_or_404()
         file_obj = request.files.get('file')
-        if not file_obj: return jsonify({'status': 'error', 'message': 'No file'}), 400
+        if not file_obj:
+            return jsonify({'status': 'error', 'message': 'No file'}), 400
+        if not allowed_file(file_obj, file_obj.filename or ''):
+            return jsonify({'status': 'error', 'message': 'Unsupported or invalid file format'}), 400
+        if get_file_type(file_obj.filename or '') != 'image':
+            return jsonify({'status': 'error', 'message': 'Only image files are allowed'}), 400
 
         # Auto-manage folder structure
         root = MediaFolder.query.filter_by(name='Templates', parent_id=None).first()
@@ -2385,24 +2870,41 @@ def upload_template_async(id):
         # Save File
         temp_dir = os.path.join(current_app.config['BASE_DIR'], 'temp_processing')
         os.makedirs(temp_dir, exist_ok=True)
-        unique_name = f"tpl_{uuid.uuid4().hex}{os.path.splitext(file_obj.filename)[1]}"
+        ext = os.path.splitext(file_obj.filename)[1].lower()
+        unique_name = f"tpl_{uuid.uuid4().hex}{ext}"
         temp_path = os.path.join(temp_dir, unique_name)
         file_obj.save(temp_path)
 
         with open(temp_path, 'rb') as f:
             public_url = upload_file_to_r2(f, unique_name, content_type=file_obj.content_type)
-        
-        os.remove(temp_path)
+        if not public_url:
+            return jsonify({'status': 'error', 'message': 'Failed to upload to cloud storage'}), 500
 
         new_media = Media(
-            filename=unique_name, name=file_obj.filename, file_type='image',
-            folder_id=sub.id, uploaded_by=current_user.id, status='approved'
+            filename=unique_name,
+            name=secure_filename_arabic(file_obj.filename or 'image'),
+            file_type='image',
+            folder_id=sub.id,
+            uploaded_by=current_user.id,
+            status=initial_status
         )
-        db.session.add(new_media); db.session.commit()
+        db.session.add(new_media)
+        db.session.commit()
+        if initial_status != 'approved':
+            socketio.emit('update_moderation_count')
 
-        return jsonify({'status': 'success', 'url': public_url})
+        return jsonify({
+            'status': 'success',
+            'url': public_url,
+            'pending_moderation': initial_status != 'approved'
+        })
     except Exception as e:
-        return jsonify({'status': 'error', 'message': str(e)}), 500
+        db.session.rollback()
+        current_app.logger.exception("Template async upload failed for template_id=%s", id)
+        return jsonify({'status': 'error', 'message': 'Upload failed due to server error.'}), 500
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
 
 @main_bp.route('/templates/duplicate/<int:id>', methods=['POST'])
 @login_required
@@ -2436,7 +2938,7 @@ def delete_template(id):
     db.session.commit()
     audit_action('template.delete', details={'template_id': id, 'name': template_name})
     socketio.emit('playlist_update')
-    flash("Template deleted.", "success")
+    flash(f"Template '{template_name}' deleted.", "success")
     return redirect(url_for('main.templates_view'))
 
 @main_bp.route('/templates/publish/<int:id>', methods=['POST'])
@@ -2453,6 +2955,10 @@ def publish_template(id):
 @main_bp.route('/t/<int:id>')
 def render_template_public(id):
     template = Template.query.get_or_404(id)
+    token = request.args.get('token', '')
+    token_valid = is_valid_template_access_token(template, token)
+    if not user_can_access_template(template) and not token_valid:
+        abort(403)
     return render_template('public/template_render.html', template=template)
 
 @main_bp.route('/api/templates/fonts')
@@ -2460,8 +2966,13 @@ def render_template_public(id):
 def get_custom_fonts():
     """Fetches all uploaded custom fonts for the template editor."""
     query = Media.query.filter_by(file_type='font', status='approved')
-    if current_user.role == 'dept_admin' and current_user.department_id:
+
+    if current_user.role == 'super_admin' or (current_user.role == 'dept_admin' and current_user.department_id is None):
+        pass
+    elif current_user.department_id:
         query = query.join(User).filter(User.department_id == current_user.department_id)
+    else:
+        query = query.filter(Media.uploaded_by == current_user.id)
         
     fonts = query.order_by(Media.created_at.desc()).all()
     font_list = [{
@@ -2479,7 +2990,10 @@ def upload_font():
         return jsonify({'status': 'error', 'message': 'Unauthorized'}), 403
         
     file_obj = request.files.get('file')
-    if not file_obj: return jsonify({'status': 'error', 'message': 'No file provided'}), 400
+    if not file_obj:
+        return jsonify({'status': 'error', 'message': 'No file provided'}), 400
+    if not allowed_font_file(file_obj, file_obj.filename or ''):
+        return jsonify({'status': 'error', 'message': 'Unsupported or invalid font file'}), 400
     
     temp_dir = os.path.join(current_app.config['BASE_DIR'], 'temp_processing')
     os.makedirs(temp_dir, exist_ok=True)
@@ -2487,18 +3001,19 @@ def upload_font():
     ext = os.path.splitext(file_obj.filename)[1].lower()
     unique_name = f"font_{uuid.uuid4().hex}{ext}"
     temp_path = os.path.join(temp_dir, unique_name)
-    file_obj.save(temp_path)
+    try:
+        file_obj.save(temp_path)
 
-    # Push to R2
-    with open(temp_path, 'rb') as f:
-        public_url = upload_file_to_r2(f, unique_name, content_type=file_obj.content_type)
-    
-    os.remove(temp_path)
+        # Push to R2
+        with open(temp_path, 'rb') as f:
+            public_url = upload_file_to_r2(f, unique_name, content_type=file_obj.content_type)
 
-    if public_url:
+        if not public_url:
+            return jsonify({'status': 'error', 'message': 'Failed to upload to cloud storage'}), 500
+
         new_font = Media(
             filename=unique_name, 
-            name=file_obj.filename, 
+            name=secure_filename_arabic(file_obj.filename or 'font'),
             file_type='font',
             uploaded_by=current_user.id, 
             status='approved'
@@ -2506,8 +3021,13 @@ def upload_font():
         db.session.add(new_font)
         db.session.commit()
         return jsonify({'status': 'success', 'url': public_url})
-    
-    return jsonify({'status': 'error', 'message': 'Failed to upload to cloud storage'}), 500
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Custom font upload failed")
+        return jsonify({'status': 'error', 'message': 'Font upload failed due to server error.'}), 500
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
 
 # =======================
 # UTILITIES (Admins Only)
@@ -2531,6 +3051,7 @@ def update_ticker():
     db.session.commit()
     audit_action('ticker.update', details={'is_active': ticker.is_active, 'message': (ticker.message or '')[:200]})
     socketio.emit('ticker_update', {'message': ticker.message, 'active': ticker.is_active})
+    flash("Ticker updated.", "success")
     return redirect(url_for('main.dashboard'))
 
 @main_bp.route('/trigger_emergency', methods=['POST'])
@@ -2545,6 +3066,10 @@ def trigger_emergency():
     msg = request.form.get('message', 'EMERGENCY ALERT')
     audit_action('emergency.override', details={'active': is_active, 'message': msg[:200]})
     socketio.emit('emergency_broadcast', {'message': msg, 'active': is_active})
+    if is_active:
+        flash("Emergency broadcast activated.", "warning")
+    else:
+        flash("Emergency broadcast cleared.", "success")
     return redirect(url_for('main.dashboard', emergency_active=str(is_active).lower()))
 
 # =======================
@@ -2564,16 +3089,38 @@ def users_view():
 @login_required
 def add_user():
     if current_user.role != 'super_admin': return redirect(url_for('main.dashboard'))
-    username = request.form.get('username')
-    password = request.form.get('password')
-    role = request.form.get('role')
+    username = (request.form.get('username') or '').strip()
+    password = request.form.get('password') or ''
+    role = request.form.get('role') or 'uploader'
     dept_id = request.form.get('department_id')
-
-    if User.query.filter_by(username=username).first():
-        flash("Username exists.", "danger")
+    try:
+        dept_id_int = int(dept_id) if dept_id else None
+    except (TypeError, ValueError):
+        flash("Invalid department selected.", "danger")
         return redirect(url_for('main.users_view'))
 
-    new_user = User(username=username, password_hash=generate_password_hash(password), role=role, department_id=dept_id if dept_id else None)
+    if not username:
+        flash("Username is required.", "danger")
+        return redirect(url_for('main.users_view'))
+    if role not in ALLOWED_USER_ROLES:
+        flash("Invalid role selected.", "danger")
+        return redirect(url_for('main.users_view'))
+
+    password_error = validate_password_strength(password)
+    if password_error:
+        flash(password_error, "danger")
+        return redirect(url_for('main.users_view'))
+
+    if User.query.filter_by(username=username).first():
+        flash(f"Username '{username}' already exists.", "danger")
+        return redirect(url_for('main.users_view'))
+
+    new_user = User(
+        username=username,
+        password_hash=hash_password_secure(password),
+        role=role,
+        department_id=dept_id_int
+    )
     db.session.add(new_user)
     db.session.commit()
     flash(f"User '{username}' created.", "success")
@@ -2597,24 +3144,54 @@ def delete_user(id):
 def update_user(id):
     if current_user.role != 'super_admin': return redirect(url_for('main.dashboard'))
     user = User.query.get_or_404(id)
-    user.username = request.form.get('username')
-    user.role = request.form.get('role')
+    username = (request.form.get('username') or '').strip()
+    role = request.form.get('role') or 'uploader'
+    if not username:
+        flash("Username is required.", "danger")
+        return redirect(url_for('main.users_view'))
+    if role not in ALLOWED_USER_ROLES:
+        flash("Invalid role selected.", "danger")
+        return redirect(url_for('main.users_view'))
+    existing_user = User.query.filter_by(username=username).first()
+    if existing_user and existing_user.id != user.id:
+        flash(f"Username '{username}' already exists.", "danger")
+        return redirect(url_for('main.users_view'))
+
+    user.username = username
+    user.role = role
     dept_id = request.form.get('department_id')
-    user.department_id = int(dept_id) if dept_id else None
-    new_pass = request.form.get('password')
-    if new_pass: user.password_hash = generate_password_hash(new_pass)
+    try:
+        user.department_id = int(dept_id) if dept_id else None
+    except (TypeError, ValueError):
+        flash("Invalid department selected.", "danger")
+        return redirect(url_for('main.users_view'))
+    new_pass = request.form.get('password') or ''
+    if new_pass.strip():
+        password_error = validate_password_strength(new_pass)
+        if password_error:
+            flash(password_error, "danger")
+            return redirect(url_for('main.users_view'))
+        user.password_hash = hash_password_secure(new_pass)
     db.session.commit()
-    flash("User updated.", "success")
+    flash(f"User '{user.username}' updated.", "success")
     return redirect(url_for('main.users_view'))
 
 @main_bp.route('/departments/add', methods=['POST'])
 @login_required
 def add_department():
     if current_user.role != 'super_admin': return redirect(url_for('main.dashboard'))
-    name = request.form.get('name')
-    if not Department.query.filter_by(name=name).first():
+    name = (request.form.get('name') or '').strip()
+    if not name:
+        flash("Department name is required.", "warning")
+        return redirect(url_for('main.users_view'))
+
+    existing = Department.query.filter_by(name=name).first()
+    if existing:
+        flash(f"Department '{name}' already exists.", "warning")
+    else:
         db.session.add(Department(name=name))
         db.session.commit()
+        flash(f"Department '{name}' created.", "success")
     return redirect(url_for('main.users_view'))
 
 @main_bp.route('/departments/delete/<int:id>', methods=['POST'])
@@ -2625,8 +3202,10 @@ def delete_department(id):
     if dept.users:
         flash("Cannot delete: Users assigned.", "warning")
     else:
+        dept_name = dept.name
         db.session.delete(dept)
         db.session.commit()
+        flash(f"Department '{dept_name}' deleted.", "success")
     return redirect(url_for('main.users_view'))
 
 
@@ -2917,7 +3496,11 @@ def create_survey():
     audit_action('survey.create', details={'survey_id': new_survey.id, 'title': new_survey.title})
     create_moderation_item('survey', new_survey.id)
     db.session.commit()
-    socketio.emit('update_moderation_count')
+    if current_user.role in ['super_admin', 'dept_admin']:
+        flash(f"Survey '{new_survey.title}' created.", "success")
+    else:
+        socketio.emit('update_moderation_count')
+        flash(f"Survey '{new_survey.title}' submitted for moderation approval.", "info")
     return jsonify({'status': 'success', 'redirect': url_for('main.survey_results', id=new_survey.id)})
 
 @main_bp.route('/surveys/results/<int:id>')
@@ -3060,9 +3643,11 @@ def update_survey(id):
     db.session.commit()
     audit_action('survey.update', details={'survey_id': survey.id, 'title': survey.title})
     socketio.emit('playlist_update')
+    flash(f"Survey '{survey.title}' updated.", "success")
     
     return jsonify({
-        'status': 'success', 
+        'status': 'success',
+        'message': f"Survey '{survey.title}' updated.",
         # Change the redirect from 'main.surveys_view' to 'main.survey_results'
         'redirect': url_for('main.survey_results', id=id) 
     })
@@ -3112,7 +3697,7 @@ def delete_survey(id):
     db.session.commit()
     audit_action('survey.delete', details={'survey_id': id, 'title': survey_title})
     socketio.emit('playlist_update')
-    flash("Survey deleted.", "success")
+    flash(f"Survey '{survey_title}' deleted.", "success")
     return redirect(url_for('main.surveys_view'))
 
 @main_bp.route('/s/<int:id>', methods=['GET', 'POST'])
@@ -3136,26 +3721,77 @@ def public_survey(id):
         return render_template('public/survey_thankyou.html')
     return render_template('public/survey_view.html', survey=survey)
 
+def build_background_music_payload(sequence_id):
+    if not sequence_id:
+        return None
+
+    sequence = MusicSequence.query.get(sequence_id)
+    if not sequence:
+        return None
+
+    items_payload = []
+    for item in sorted(sequence.items, key=lambda x: x.item_order):
+        media = item.media
+        if not media or media.file_type != 'audio' or media.status != 'approved':
+            continue
+
+        media_url = media.filename if media.filename.startswith('http') else f"{Config.R2_PUBLIC_DOMAIN}/{media.filename}"
+        items_payload.append({
+            'id': item.id,
+            'media_id': media.id,
+            'name': media.name,
+            'url': media_url,
+            'start_offset_sec': item.start_offset_sec or 0.0,
+            'end_offset_sec': item.end_offset_sec,
+            'fade_in_sec': item.fade_in_sec or 0.0,
+            'fade_out_sec': item.fade_out_sec or 0.0
+        })
+
+    if not items_payload:
+        return None
+
+    return {
+        'id': sequence.id,
+        'name': sequence.name,
+        'loop_enabled': bool(sequence.loop_enabled),
+        'items': items_payload
+    }
+
 # =======================
 # PLAYER API & PREVIEW
 # =======================
 
 @main_bp.route('/play/<screen_identifier>')
 def player(screen_identifier):
-    # Pass the identifier (slug or ID) to the template
-    # The template JS will use this to call /api/sync/<identifier>
-    return render_template('player.html', screen_id=screen_identifier)
+    screen = resolve_screen_by_identifier(screen_identifier)
+    if not screen:
+        abort(404)
+
+    supplied_token = request.args.get('token', '')
+    token_valid = is_valid_screen_access_token(screen, supplied_token)
+    if not user_can_access_screen(screen) and not token_valid:
+        abort(403)
+    token = supplied_token if token_valid else build_screen_access_token(screen)
+
+    api_url = url_for('main.api_sync', screen_identifier=screen.slug, token=token)
+    return render_template(
+        'player.html',
+        screen_id=screen.slug,
+        screen_token=token,
+        api_url=api_url,
+    )
 
 @main_bp.route('/api/sync/<screen_identifier>')
 def api_sync(screen_identifier):
     # 1. Resolve Screen (Try Slug first, then ID)
-    screen = Screen.query.filter_by(slug=screen_identifier).first()
-    
-    if not screen and str(screen_identifier).isdigit():
-        screen = Screen.query.get(int(screen_identifier))
-        
+    screen = resolve_screen_by_identifier(screen_identifier)
     if not screen:
         return jsonify({'error': 'Screen not found'}), 404
+
+    token = request.args.get('token', '')
+    token_valid = is_valid_screen_access_token(screen, token)
+    if not user_can_access_screen(screen) and not token_valid:
+        return jsonify({'error': 'Unauthorized'}), 403
     
     # 2. Update Heartbeat
     try:
@@ -3201,17 +3837,26 @@ def api_sync(screen_identifier):
                         rev = template_layout_revision(template_obj.layout_json)
                         data['type'] = 'web'
                         data['filename'] = f"Template: {template_obj.name}"
-                        data['url'] = url_for('main.render_template_public', id=template_obj.id, rev=rev, _external=True)
+                        data['url'] = build_template_public_url(template_obj, rev=rev, external=True)
                     else:
                         continue
                 else:
+                    if item.media.file_type == 'audio':
+                        continue
                     data['type'] = item.media.file_type
                     data['filename'] = item.media.filename
                     
                     # Check if it is an external link (YouTube/Web) OR an uploaded file
                     if item.media.file_type == 'qr':
                         data['url'] = f"https://api.qrserver.com/v1/create-qr-code/?size=1000x1000&data={quote_plus(item.media.filename)}"
-                    elif item.media.filename.startswith('http') or item.media.file_type in ['web', 'youtube']:
+                    elif item.media.file_type == 'web':
+                        safe_url = normalize_external_web_url(item.media.filename)
+                        if not safe_url:
+                            continue
+                        data['url'] = safe_url
+                    elif item.media.file_type == 'youtube':
+                        data['url'] = item.media.filename
+                    elif item.media.filename.startswith('http'):
                         data['url'] = item.media.filename
                     else:
                         # --- USE R2 PUBLIC URL ---
@@ -3233,11 +3878,14 @@ def api_sync(screen_identifier):
     # 1. Start with Screen's Config
     layout_cfg = screen.layout_config
     mapping = screen.zone_map
+    music_sequence_id = screen.music_sequence_id
     
     # 2. If Screen has NO layout, check Group (Inheritance)
     if not layout_cfg and screen.group:
         layout_cfg = screen.group.layout_config
         mapping = screen.group.zone_map
+    if screen.group and not music_sequence_id:
+        music_sequence_id = screen.group.music_sequence_id
 
     # 3. If still nothing, Default to Fullscreen
     if not layout_cfg:
@@ -3268,11 +3916,14 @@ def api_sync(screen_identifier):
         ticker_data = {'message': ticker.message, 'active': ticker.is_active}
     except: db.session.rollback()
     
+    background_music = build_background_music_payload(music_sequence_id)
     return jsonify({
         'screen': screen.name,
         'slug': screen.slug, # Return the slug just in case the player needs it
         'layout_config': layout_cfg, 
         'zones': zones_payload,
+        'background_music': background_music,
+        'force_mute_zone_media': bool(background_music),
         'ticker': ticker_data,
         
         # --- VOLUME SETTINGS ---
@@ -3284,14 +3935,21 @@ def api_sync(screen_identifier):
 @login_required
 def preview_playlist(id):
     get_authorized_query(Playlist).filter_by(id=id).first_or_404()
-    # Fix: Capture 'volume' from query params (defaults to None if missing)
+    # Pass-through preview params (used by layout designer iframe preview).
+    params = {'playlist_id': id}
     volume_arg = request.args.get('volume')
-    
-    # Pass it to the API URL generator if it exists
-    if volume_arg:
-        api_url = url_for('main.api_playlist_preview', playlist_id=id, volume=volume_arg)
-    else:
-        api_url = url_for('main.api_playlist_preview', playlist_id=id)
+    mute_media_arg = request.args.get('mute_media')
+    music_sequence_arg = request.args.get('music_sequence_id')
+    play_bg_arg = request.args.get('play_bg')
+    if volume_arg not in [None, '']:
+        params['volume'] = volume_arg
+    if mute_media_arg not in [None, '']:
+        params['mute_media'] = mute_media_arg
+    if music_sequence_arg not in [None, '']:
+        params['music_sequence_id'] = music_sequence_arg
+    if play_bg_arg not in [None, '']:
+        params['play_bg'] = play_bg_arg
+    api_url = url_for('main.api_playlist_preview', **params)
         
     return render_template('player.html', screen_id=0, api_url=api_url, preview_mode=True)
 
@@ -3305,6 +3963,10 @@ def api_playlist_preview(playlist_id):
         global_volume = int(request.args.get('volume', 100))
     except (TypeError, ValueError):
         global_volume = 100
+    mute_media = str(request.args.get('mute_media', '')).strip().lower() in ['1', 'true', 'yes', 'on']
+    music_sequence_id = sanitize_music_sequence_assignment(request.args.get('music_sequence_id'))
+    play_bg = str(request.args.get('play_bg', '')).strip().lower() in ['1', 'true', 'yes', 'on']
+    background_music = build_background_music_payload(music_sequence_id) if (play_bg and music_sequence_id) else None
 
     volume_override = True
 
@@ -3333,19 +3995,28 @@ def api_playlist_preview(playlist_id):
                         rev = template_layout_revision(template_obj.layout_json)
                         data['type'] = 'web'
                         data['filename'] = f"Template: {template_obj.name}"
-                        data['url'] = url_for('main.render_template_public', id=template_obj.id, rev=rev, _external=True)
+                        data['url'] = build_template_public_url(template_obj, rev=rev, external=True)
                     else:
                         continue
                 else:
+                    if item.media.file_type == 'audio':
+                        continue
                     data['type'] = item.media.file_type
                     data['filename'] = item.media.filename
                     if item.media.file_type == 'qr':
                         data['url'] = f"https://api.qrserver.com/v1/create-qr-code/?size=1000x1000&data={quote_plus(item.media.filename)}"
-                    elif item.media.filename.startswith('http') or item.media.file_type in ['web', 'youtube']:
+                    elif item.media.file_type == 'web':
+                        safe_url = normalize_external_web_url(item.media.filename)
+                        if not safe_url:
+                            continue
+                        data['url'] = safe_url
+                    elif item.media.file_type == 'youtube':
+                        data['url'] = item.media.filename
+                    elif item.media.filename.startswith('http'):
                         data['url'] = item.media.filename
                     else:
-                       # --- USE R2 PUBLIC URL ---
-                       data['url'] = f"{Config.R2_PUBLIC_DOMAIN}/{item.media.filename}"
+                        # --- USE R2 PUBLIC URL ---
+                        data['url'] = f"{Config.R2_PUBLIC_DOMAIN}/{item.media.filename}"
             elif item.survey:
                 if is_entity_pending('survey', item.survey.id):
                     continue
@@ -3373,6 +4044,8 @@ def api_playlist_preview(playlist_id):
         'zones': {
             'zone_1': build_content(playlist)
         },
+        'background_music': background_music,
+        'force_mute_zone_media': bool(mute_media or background_music),
         'global_volume': global_volume,
         'volume_override': volume_override,
         'ticker': {
@@ -3435,15 +4108,24 @@ def api_group_preview(group_id):
                         rev = template_layout_revision(template_obj.layout_json)
                         data['type'] = 'web'
                         data['filename'] = f"Template: {template_obj.name}"
-                        data['url'] = url_for('main.render_template_public', id=template_obj.id, rev=rev, _external=True)
+                        data['url'] = build_template_public_url(template_obj, rev=rev, external=True)
                     else:
                         continue
                 else:
+                    if item.media.file_type == 'audio':
+                        continue
                     data['type'] = item.media.file_type
                     data['filename'] = item.media.filename
                     if item.media.file_type == 'qr':
                         data['url'] = f"https://api.qrserver.com/v1/create-qr-code/?size=1000x1000&data={quote_plus(item.media.filename)}"
-                    elif item.media.filename.startswith('http') or item.media.file_type in ['web', 'youtube']:
+                    elif item.media.file_type == 'web':
+                        safe_url = normalize_external_web_url(item.media.filename)
+                        if not safe_url:
+                            continue
+                        data['url'] = safe_url
+                    elif item.media.file_type == 'youtube':
+                        data['url'] = item.media.filename
+                    elif item.media.filename.startswith('http'):
                         data['url'] = item.media.filename
                     else:
                         data['url'] = f"{Config.R2_PUBLIC_DOMAIN}/{item.media.filename}"
@@ -3468,10 +4150,13 @@ def api_group_preview(group_id):
         zones_payload[z_id] = get_content(pl_id)
 
     ticker = Ticker.query.get(1)
+    background_music = build_background_music_payload(group.music_sequence_id)
     return jsonify({
         'screen': f"Group Preview: {group.name}",
         'layout_config': layout_cfg,
         'zones': zones_payload,
+        'background_music': background_music,
+        'force_mute_zone_media': bool(background_music),
         'global_volume': global_volume,
         'volume_override': volume_override,
         'ticker': {

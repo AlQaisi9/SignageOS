@@ -1,11 +1,12 @@
 from flask import Flask
-from flask import request, session
+from flask import request, session, g
 from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
 from flask_socketio import SocketIO
 from flask_login import LoginManager
 from flask_login import current_user
 from werkzeug.security import generate_password_hash
+from werkzeug.middleware.proxy_fix import ProxyFix
 from sqlalchemy import text
 from secrets import token_urlsafe
 from hmac import compare_digest
@@ -27,23 +28,48 @@ def _ensure_legacy_schema_compat():
     if engine.dialect.name != 'sqlite':
         return
 
-    # Table may not exist on a fresh DB before create_all.
-    table_exists = db.session.execute(
-        text("SELECT name FROM sqlite_master WHERE type='table' AND name='moderation_item'")
-    ).first()
-    if not table_exists:
-        return
+    def _table_exists(table_name):
+        return db.session.execute(
+            text(f"SELECT name FROM sqlite_master WHERE type='table' AND name='{table_name}'")
+        ).first()
 
-    cols = db.session.execute(text("PRAGMA table_info(moderation_item)")).fetchall()
-    col_names = {row[1] for row in cols}
+    def _column_names(table_name):
+        cols = db.session.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
+        return {row[1] for row in cols}
 
-    if 'payload_json' not in col_names:
-        db.session.execute(text("ALTER TABLE moderation_item ADD COLUMN payload_json JSON"))
-        db.session.commit()
+    # Existing compatibility: moderation payload column.
+    if _table_exists('moderation_item'):
+        moderation_cols = _column_names('moderation_item')
+        if 'payload_json' not in moderation_cols:
+            db.session.execute(text("ALTER TABLE moderation_item ADD COLUMN payload_json JSON"))
+            db.session.commit()
+
+    # Additive columns introduced after initial schema bootstrapping.
+    if _table_exists('screen'):
+        screen_cols = _column_names('screen')
+        if 'music_sequence_id' not in screen_cols:
+            db.session.execute(text("ALTER TABLE screen ADD COLUMN music_sequence_id INTEGER"))
+            db.session.commit()
+
+    if _table_exists('screen_group'):
+        group_cols = _column_names('screen_group')
+        if 'music_sequence_id' not in group_cols:
+            db.session.execute(text("ALTER TABLE screen_group ADD COLUMN music_sequence_id INTEGER"))
+            db.session.commit()
 
 def create_app():
     app = Flask(__name__)
     app.config.from_object(Config)
+
+    if app.config.get('TRUST_PROXY_HEADERS'):
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app,
+            x_for=app.config.get('PROXY_FIX_X_FOR', 1),
+            x_proto=app.config.get('PROXY_FIX_X_PROTO', 1),
+            x_host=app.config.get('PROXY_FIX_X_HOST', 1),
+            x_port=app.config.get('PROXY_FIX_X_PORT', 1),
+            x_prefix=app.config.get('PROXY_FIX_X_PREFIX', 0)
+        )
 
     # Init Libs
     db.init_app(app)
@@ -59,6 +85,7 @@ def create_app():
     login_manager.init_app(app)
     migrate.init_app(app, db)
     login_manager.login_view = 'auth.login'
+    login_manager.session_protection = 'strong'
 
     @app.context_processor
     def inject_csrf_token():
@@ -68,7 +95,13 @@ def create_app():
                 token = token_urlsafe(32)
                 session['_csrf_token'] = token
             return token
-        return {'csrf_token': csrf_token}
+        def csp_nonce():
+            return getattr(g, 'csp_nonce', '')
+        return {'csrf_token': csrf_token, 'csp_nonce': csp_nonce}
+
+    @app.before_request
+    def assign_csp_nonce():
+        g.csp_nonce = token_urlsafe(24)
 
     @app.before_request
     def csrf_protect():
@@ -86,6 +119,89 @@ def create_app():
         expected = session.get('_csrf_token')
         if not submitted or not expected or not compare_digest(submitted, expected):
             return ("CSRF validation failed", 400)
+
+    @app.after_request
+    def add_security_headers(response):
+        if not app.config.get('SECURITY_HEADERS_ENABLED'):
+            return response
+
+        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
+        response.headers.setdefault('Referrer-Policy', app.config.get('REFERRER_POLICY', 'strict-origin-when-cross-origin'))
+        response.headers.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+
+        hsts_seconds = int(app.config.get('HSTS_SECONDS', 0) or 0)
+        if hsts_seconds > 0 and request.is_secure:
+            response.headers.setdefault('Strict-Transport-Security', f'max-age={hsts_seconds}; includeSubDomains')
+
+        if app.config.get('STRICT_CSP_ENABLED'):
+            nonce = getattr(g, 'csp_nonce', '')
+            script_src = [
+                "'self'",
+                f"'nonce-{nonce}'",
+                "https://cdn.jsdelivr.net",
+                "https://cdnjs.cloudflare.com",
+                "https://www.google.com",
+                "https://www.gstatic.com",
+                "https://www.recaptcha.net",
+                "https://www.youtube.com",
+            ]
+            style_src = [
+                "'self'",
+                "'unsafe-inline'",
+                "https://cdn.jsdelivr.net",
+                "https://cdnjs.cloudflare.com",
+            ]
+            frame_src = [
+                "'self'",
+                "https://www.youtube.com",
+                "https://www.youtube-nocookie.com",
+                "https://www.google.com",
+                "https://www.recaptcha.net",
+            ]
+            connect_src = [
+                "'self'",
+                "https://*.supabase.co",
+                "wss:",
+                "ws:",
+            ]
+            r2_origin = Config.r2_origin()
+            if r2_origin:
+                connect_src.append(r2_origin)
+
+            directives = {
+                "default-src": ["'self'"],
+                "base-uri": ["'self'"],
+                "object-src": ["'none'"],
+                "frame-ancestors": ["'self'"],
+                "form-action": ["'self'"],
+                "script-src": script_src,
+                "style-src": style_src,
+                "img-src": ["'self'", "data:", "blob:", "https:"],
+                "font-src": ["'self'", "data:", "https://cdn.jsdelivr.net", "https://cdnjs.cloudflare.com"],
+                "media-src": ["'self'", "blob:", "https:"],
+                "connect-src": connect_src,
+                "frame-src": frame_src,
+                "worker-src": ["'self'", "blob:"],
+            }
+            if app.config.get('STRICT_CSP_ALLOW_ATTR_INLINE', True):
+                directives["script-src-attr"] = ["'unsafe-inline'"]
+            else:
+                directives["script-src-attr"] = ["'none'"]
+            if app.config.get('ENV') == 'production':
+                directives["upgrade-insecure-requests"] = []
+            report_uri = (app.config.get('CSP_REPORT_URI') or '').strip()
+            if report_uri:
+                directives["report-uri"] = [report_uri]
+
+            csp_value = "; ".join(
+                f"{k} {' '.join(v)}".rstrip()
+                for k, v in directives.items()
+            )
+            header_name = "Content-Security-Policy-Report-Only" if app.config.get('STRICT_CSP_REPORT_ONLY') else "Content-Security-Policy"
+            response.headers[header_name] = csp_value
+
+        return response
 
     with app.app_context():
         # Import Models to ensure they are registered with SQLAlchemy

@@ -82,8 +82,8 @@
             </form>
 
             <div class="btn-group btn-group-sm mobile-w-100 d-flex" role="group">
-                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
-                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" data-csp-onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnList" data-csp-onclick="switchView('list')"><i class="fas fa-list"></i></button>
             </div>
         </div>
     </div>
@@ -119,10 +119,10 @@
                             <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0">
                                 <li><a class="dropdown-item py-2" href="{{ url_for('main.survey_results', id=s.id) }}"><i class="fas fa-chart-bar me-2 text-primary"></i>Results</a></li>
                                 <li><a class="dropdown-item py-2" href="{{ url_for('main.edit_survey', id=s.id) }}"><i class="fas fa-pen me-2 text-secondary"></i>Edit</a></li>
-                                <li><button type="button" class="dropdown-item py-2" onclick="copyLink('{{ url_for('main.public_survey', id=s.id, _external=True) }}')"><i class="fas fa-link me-2 text-info"></i>Copy Link</button></li>
+                                <li><button type="button" class="dropdown-item py-2" data-csp-onclick="copyLink('{{ url_for('main.public_survey', id=s.id, _external=True) }}')"><i class="fas fa-link me-2 text-info"></i>Copy Link</button></li>
                                 <li><hr class="dropdown-divider"></li>
                                 <li>
-                                    <form action="{{ url_for('main.delete_survey', id=s.id) }}" method="POST" onsubmit="return confirm('Delete survey?');">
+                                    <form action="{{ url_for('main.delete_survey', id=s.id) }}" method="POST" data-csp-onsubmit="return confirm('Delete survey?');">
                                         <button class="dropdown-item text-danger py-2"><i class="fas fa-trash-alt me-2"></i>Delete</button>
                                     </form>
                                 </li>
@@ -185,8 +185,8 @@
                         <td class="text-end text-nowrap">
                             <a href="{{ url_for('main.survey_results', id=s.id) }}" class="btn btn-sm btn-outline-primary me-1" title="Results"><i class="fas fa-chart-bar"></i></a>
                             <a href="{{ url_for('main.edit_survey', id=s.id) }}" class="btn btn-sm btn-outline-secondary me-1" title="Edit"><i class="fas fa-pen"></i></a>
-                            <button type="button" class="btn btn-sm btn-outline-info me-1" onclick="copyLink('{{ url_for('main.public_survey', id=s.id, _external=True) }}')" title="Copy Link"><i class="fas fa-link"></i></button>
-                            <form action="{{ url_for('main.delete_survey', id=s.id) }}" method="POST" class="d-inline" onsubmit="return confirm('Delete survey?');">
+                            <button type="button" class="btn btn-sm btn-outline-info me-1" data-csp-onclick="copyLink('{{ url_for('main.public_survey', id=s.id, _external=True) }}')" title="Copy Link"><i class="fas fa-link"></i></button>
+                            <form action="{{ url_for('main.delete_survey', id=s.id) }}" method="POST" class="d-inline" data-csp-onsubmit="return confirm('Delete survey?');">
                                 <button class="btn btn-sm btn-outline-danger" title="Delete"><i class="fas fa-trash-alt"></i></button>
                             </form>
                         </td>
@@ -229,7 +229,7 @@
     </div>
     {% endif %}
 </div>
-<script>
+<script nonce="{{ csp_nonce() }}">
 function switchView(view) {
     const grid = document.getElementById('gridView');
     const list = document.getElementById('listView');
@@ -267,3 +267,5 @@ function copyLink(url) {
 }
 </script>
 {% endblock %}
+
+

@@ -27,7 +27,7 @@
             flex: 0 0 auto;
         }
     </style>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+    <script nonce="{{ csp_nonce() }}" src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
 </head>
 <body>
     
@@ -37,7 +37,7 @@
         </div>
     </div>
 
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         const layoutData = {{ template.layout_json | tojson | safe if template.layout_json else 'null' }};
         
         // Use StaticCanvas since this is purely for display (better performance)
@@ -65,3 +65,4 @@
     </script>
 </body>
 </html>
+

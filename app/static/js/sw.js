@@ -1,6 +1,6 @@
 // app/static/js/sw.js
 
-const CACHE_NAME = 'signage-cache-v1';
+const CACHE_NAME = 'signage-cache-v3';
 const STATIC_ASSETS = [
     '/static/js/player.js',
     '/static/css/style.css',

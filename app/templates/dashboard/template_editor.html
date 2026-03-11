@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/template_editor.css') }}">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+<script nonce="{{ csp_nonce() }}" src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
     const TEMPLATE_ID = {{ template.id }};
     let TEMPLATE_WIDTH = {{ template.width }};
     let TEMPLATE_HEIGHT = {{ template.height }};
@@ -83,14 +83,14 @@
     
     <div class="d-flex gap-2 align-items-center">
         <div class="d-flex align-items-center gap-1 border-end pe-3 me-2 zoom-controls">
-            <button class="btn btn-sm btn-light" onclick="setZoom(zoomLevel - 0.1)"><i class="fas fa-search-minus"></i></button>
-            <input type="range" id="zoomSlider" class="form-range" min="0.1" max="2" step="0.05" value="1" style="width: 80px;" oninput="setZoom(parseFloat(this.value))">
-            <button class="btn btn-sm btn-light" onclick="setZoom(zoomLevel + 0.1)"><i class="fas fa-search-plus"></i></button>
-            <button class="btn btn-sm btn-outline-secondary ms-1" onclick="fitCanvasToScreen()"><i class="fas fa-expand"></i> <span class="d-none d-md-inline">Fit</span></button>
+            <button class="btn btn-sm btn-light" data-csp-onclick="setZoom(zoomLevel - 0.1)"><i class="fas fa-search-minus"></i></button>
+            <input type="range" id="zoomSlider" class="form-range" min="0.1" max="2" step="0.05" value="1" style="width: 80px;" data-csp-oninput="setZoom(parseFloat(this.value))">
+            <button class="btn btn-sm btn-light" data-csp-onclick="setZoom(zoomLevel + 0.1)"><i class="fas fa-search-plus"></i></button>
+            <button class="btn btn-sm btn-outline-secondary ms-1" data-csp-onclick="fitCanvasToScreen()"><i class="fas fa-expand"></i> <span class="d-none d-md-inline">Fit</span></button>
         </div>
         
-        <button class="btn btn-sm btn-outline-secondary d-none d-md-inline-block" onclick="undo()" title="Undo (Ctrl+Z)"><i class="fas fa-undo"></i></button>
-        <button class="btn btn-sm btn-outline-secondary d-none d-md-inline-block" onclick="redo()" title="Redo (Ctrl+Shift+Z)"><i class="fas fa-redo"></i></button>
+        <button class="btn btn-sm btn-outline-secondary d-none d-md-inline-block" data-csp-onclick="undo()" title="Undo (Ctrl+Z)"><i class="fas fa-undo"></i></button>
+        <button class="btn btn-sm btn-outline-secondary d-none d-md-inline-block" data-csp-onclick="redo()" title="Redo (Ctrl+Shift+Z)"><i class="fas fa-redo"></i></button>
         <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#canvasSettingsModal" title="Canvas Settings">
             <i class="fas fa-cog"></i>
         </button>
@@ -101,34 +101,34 @@
 
 <div class="d-flex w-100 position-relative" style="height: calc(100dvh - 60px); overflow: hidden;">
     <div class="editor-toolbar bg-light border-end p-2 d-flex flex-column gap-2 overflow-visible" style="width: 70px; z-index: 50;">
-        <button class="tool-btn active" id="btnSelectTool" onclick="setVectorMode('select')" title="Standard Selection"><i class="fas fa-mouse-pointer"></i></button>
+        <button class="tool-btn active" id="btnSelectTool" data-csp-onclick="setVectorMode('select')" title="Standard Selection"><i class="fas fa-mouse-pointer"></i></button>
         
-        <button class="tool-btn" onclick="addText()" title="Add Text"><i class="fas fa-font"></i></button>
-        <button class="tool-btn" onclick="openMediaLibrary()" title="Browse Media Library"><i class="fas fa-image"></i></button>
+        <button class="tool-btn" data-csp-onclick="addText()" title="Add Text"><i class="fas fa-font"></i></button>
+        <button class="tool-btn" data-csp-onclick="openMediaLibrary()" title="Browse Media Library"><i class="fas fa-image"></i></button>
         
         <div class="dropdown w-100">
             <button class="tool-btn w-100" data-bs-toggle="dropdown" title="Shapes"><i class="fas fa-shapes"></i></button>
             <ul class="dropdown-menu shadow-sm border-0 mt-1">
-                <li><a class="dropdown-item py-2" href="#" onclick="addShape('rect')"><i class="fas fa-square me-3 text-secondary"></i>Rectangle</a></li>
-                <li><a class="dropdown-item py-2" href="#" onclick="addShape('circle')"><i class="fas fa-circle me-3 text-secondary"></i>Circle</a></li>
-                <li><a class="dropdown-item py-2" href="#" onclick="addShape('triangle')"><i class="fas fa-caret-up me-3 text-secondary"></i>Triangle</a></li>
-                <li><a class="dropdown-item py-2" href="#" onclick="addShape('line')"><i class="fas fa-minus me-3 text-secondary"></i>Line</a></li>
+                <li><a class="dropdown-item py-2" href="#" data-csp-onclick="addShape('rect')"><i class="fas fa-square me-3 text-secondary"></i>Rectangle</a></li>
+                <li><a class="dropdown-item py-2" href="#" data-csp-onclick="addShape('circle')"><i class="fas fa-circle me-3 text-secondary"></i>Circle</a></li>
+                <li><a class="dropdown-item py-2" href="#" data-csp-onclick="addShape('triangle')"><i class="fas fa-caret-up me-3 text-secondary"></i>Triangle</a></li>
+                <li><a class="dropdown-item py-2" href="#" data-csp-onclick="addShape('line')"><i class="fas fa-minus me-3 text-secondary"></i>Line</a></li>
             </ul>
         </div>
 
         <div class="dropdown w-100">
             <button class="tool-btn w-100" id="mainPenBtn" data-bs-toggle="dropdown" title="Vector Tools"><i class="fas fa-pen-nib"></i></button>
             <ul class="dropdown-menu shadow-sm border-0 mt-1">
-                <li><a class="dropdown-item py-2" href="#" onclick="setVectorMode('pen')"><i class="fas fa-pen-nib me-3 text-primary"></i>Pen Tool</a></li>
-                <li><a class="dropdown-item py-2" href="#" onclick="setVectorMode('direct')"><i class="fas fa-location-arrow me-3 text-success"></i>Direct Selection</a></li>
-                <li><a class="dropdown-item py-2" href="#" onclick="setVectorMode('add')"><i class="fas fa-pen-fancy me-3 text-info"></i>Add Anchor Point</a></li>
-                <li><a class="dropdown-item py-2" href="#" onclick="setVectorMode('delete')"><i class="fas fa-eraser me-3 text-danger"></i>Delete Anchor Point</a></li>
+                <li><a class="dropdown-item py-2" href="#" data-csp-onclick="setVectorMode('pen')"><i class="fas fa-pen-nib me-3 text-primary"></i>Pen Tool</a></li>
+                <li><a class="dropdown-item py-2" href="#" data-csp-onclick="setVectorMode('direct')"><i class="fas fa-location-arrow me-3 text-success"></i>Direct Selection</a></li>
+                <li><a class="dropdown-item py-2" href="#" data-csp-onclick="setVectorMode('add')"><i class="fas fa-pen-fancy me-3 text-info"></i>Add Anchor Point</a></li>
+                <li><a class="dropdown-item py-2" href="#" data-csp-onclick="setVectorMode('delete')"><i class="fas fa-eraser me-3 text-danger"></i>Delete Anchor Point</a></li>
             </ul>
         </div>
 
-        <button class="tool-btn" onclick="addQRCode()" title="Add QR Code"><i class="fas fa-qrcode"></i></button>
+        <button class="tool-btn" data-csp-onclick="addQRCode()" title="Add QR Code"><i class="fas fa-qrcode"></i></button>
         <hr class="w-100 my-1">
-        <button class="tool-btn" onclick="applyMask()" title="Mask Elements"><i class="fas fa-mask"></i></button>
+        <button class="tool-btn" data-csp-onclick="applyMask()" title="Mask Elements"><i class="fas fa-mask"></i></button>
     </div>
 
     <div class="flex-grow-1 position-relative bg-secondary overflow-auto d-flex" id="canvasWrapper">
@@ -184,16 +184,16 @@
             <div id="maskControls" class="d-none p-3 border-bottom bg-light">
                 <label class="small fw-bold text-dark mb-2 d-block"><i class="fas fa-mask me-1"></i> Mask Edit Mode</label>
                 <div class="btn-group w-100 mb-2 shadow-sm">
-                    <input type="radio" class="btn-check" name="maskMode" id="maskModeBoth" autocomplete="off" onchange="setMaskMode('both')">
+                    <input type="radio" class="btn-check" name="maskMode" id="maskModeBoth" autocomplete="off" data-csp-onchange="setMaskMode('both')">
                     <label class="btn btn-sm btn-outline-secondary fw-bold" for="maskModeBoth">Both</label>
 
-                    <input type="radio" class="btn-check" name="maskMode" id="maskModeImage" autocomplete="off" onchange="setMaskMode('image')">
+                    <input type="radio" class="btn-check" name="maskMode" id="maskModeImage" autocomplete="off" data-csp-onchange="setMaskMode('image')">
                     <label class="btn btn-sm btn-outline-secondary fw-bold" for="maskModeImage">Image Only</label>
 
-                    <input type="radio" class="btn-check" name="maskMode" id="maskModeMask" autocomplete="off" onchange="setMaskMode('mask')">
+                    <input type="radio" class="btn-check" name="maskMode" id="maskModeMask" autocomplete="off" data-csp-onchange="setMaskMode('mask')">
                     <label class="btn btn-sm btn-outline-secondary fw-bold" for="maskModeMask">Mask Only</label>
                 </div>
-                <button class="btn btn-sm btn-warning w-100 fw-bold shadow-sm" id="btnUnmask" onclick="unmaskSelected()">
+                <button class="btn btn-sm btn-warning w-100 fw-bold shadow-sm" id="btnUnmask" data-csp-onclick="unmaskSelected()">
                     <i class="fas fa-unlink me-2"></i> Restore & Unmask
                 </button>
             </div>
@@ -207,30 +207,30 @@
                 <div class="collapseTransform accordion-collapse collapse show">
                     <div class="accordion-body p-3">
                         <div class="btn-group w-100 mb-1">
-                            <button class="btn btn-sm btn-outline-secondary" onclick="alignLayer('left')" title="Align Left"><i class="fas fa-align-left"></i></button>
-                            <button class="btn btn-sm btn-outline-secondary fw-bold" onclick="alignLayer('center-h')" title="Center H"><i class="fas fa-align-center"></i></button>
-                            <button class="btn btn-sm btn-outline-secondary" onclick="alignLayer('right')" title="Align Right"><i class="fas fa-align-right"></i></button>
+                            <button class="btn btn-sm btn-outline-secondary" data-csp-onclick="alignLayer('left')" title="Align Left"><i class="fas fa-align-left"></i></button>
+                            <button class="btn btn-sm btn-outline-secondary fw-bold" data-csp-onclick="alignLayer('center-h')" title="Center H"><i class="fas fa-align-center"></i></button>
+                            <button class="btn btn-sm btn-outline-secondary" data-csp-onclick="alignLayer('right')" title="Align Right"><i class="fas fa-align-right"></i></button>
                         </div>
                         <div class="btn-group w-100 mb-3">
-                            <button class="btn btn-sm btn-outline-secondary" onclick="alignLayer('top')" title="Align Top"><i class="fas fa-arrow-up"></i></button>
-                            <button class="btn btn-sm btn-outline-secondary fw-bold" onclick="alignLayer('center-v')" title="Center V"><i class="fas fa-arrows-alt-v"></i></button>
-                            <button class="btn btn-sm btn-outline-secondary" onclick="alignLayer('bottom')" title="Align Bottom"><i class="fas fa-arrow-down"></i></button>
+                            <button class="btn btn-sm btn-outline-secondary" data-csp-onclick="alignLayer('top')" title="Align Top"><i class="fas fa-arrow-up"></i></button>
+                            <button class="btn btn-sm btn-outline-secondary fw-bold" data-csp-onclick="alignLayer('center-v')" title="Center V"><i class="fas fa-arrows-alt-v"></i></button>
+                            <button class="btn btn-sm btn-outline-secondary" data-csp-onclick="alignLayer('bottom')" title="Align Bottom"><i class="fas fa-arrow-down"></i></button>
                         </div>
                         
                         <div class="row g-2 mb-2">
-                            <div class="col-6"><label class="small fw-bold text-muted mb-1">X Pos</label><input type="number" class="form-control form-control-sm" id="propX" onchange="updateStyle('left', parseFloat(this.value))"></div>
-                            <div class="col-6"><label class="small fw-bold text-muted mb-1">Y Pos</label><input type="number" class="form-control form-control-sm" id="propY" onchange="updateStyle('top', parseFloat(this.value))"></div>
+                            <div class="col-6"><label class="small fw-bold text-muted mb-1">X Pos</label><input type="number" class="form-control form-control-sm" id="propX" data-csp-onchange="updateStyle('left', parseFloat(this.value))"></div>
+                            <div class="col-6"><label class="small fw-bold text-muted mb-1">Y Pos</label><input type="number" class="form-control form-control-sm" id="propY" data-csp-onchange="updateStyle('top', parseFloat(this.value))"></div>
                         </div>
 
                         <div class="row g-2 align-items-end mt-1">
-                            <div class="col-5"><label class="small fw-bold text-muted mb-1">Width</label><input type="number" class="form-control form-control-sm" id="propWidth" onchange="updateSize('width', parseFloat(this.value))"></div>
+                            <div class="col-5"><label class="small fw-bold text-muted mb-1">Width</label><input type="number" class="form-control form-control-sm" id="propWidth" data-csp-onchange="updateSize('width', parseFloat(this.value))"></div>
                             <div class="col-2 text-center pb-1">
                                 <input type="checkbox" class="btn-check" id="propLockRatio" checked autocomplete="off">
                                 <label class="btn btn-sm btn-outline-secondary border-0 p-1" for="propLockRatio" title="Preserve Ratio">
                                     <i class="fas fa-link"></i>
                                 </label>
                             </div>
-                            <div class="col-5"><label class="small fw-bold text-muted mb-1">Height</label><input type="number" class="form-control form-control-sm" id="propHeight" onchange="updateSize('height', parseFloat(this.value))"></div>
+                            <div class="col-5"><label class="small fw-bold text-muted mb-1">Height</label><input type="number" class="form-control form-control-sm" id="propHeight" data-csp-onchange="updateSize('height', parseFloat(this.value))"></div>
                         </div>
                     </div>
                 </div>
@@ -244,13 +244,13 @@
                 </h2>
                 <div class="collapseText accordion-collapse collapse show">
                     <div class="accordion-body p-3">
-                        <textarea id="propTextContent" class="form-control form-control-sm mb-3" rows="3" oninput="updateStyle('text', this.value)"></textarea>
+                        <textarea id="propTextContent" class="form-control form-control-sm mb-3" rows="3" data-csp-oninput="updateStyle('text', this.value)"></textarea>
                         
                         <div class="row g-2 mb-3">
                             <div class="col-8">
                                 <label class="small fw-bold text-muted mb-1">Font Family</label>
                                 <div class="input-group input-group-sm">
-                                    <select id="propFontFamily" class="form-select" onchange="updateStyle('fontFamily', this.value)">
+                                    <select id="propFontFamily" class="form-select" data-csp-onchange="updateStyle('fontFamily', this.value)">
                                         <optgroup label="System Fonts">
                                             <option value="Arial">Arial</option>
                                             <option value="Times New Roman">Times New Roman</option>
@@ -261,27 +261,27 @@
                                         <optgroup label="Custom Fonts" id="customFontGroup"></optgroup>
                                     </select>
                                     {% if current_user.role in ['super_admin', 'dept_admin'] %}
-                                    <button class="btn btn-outline-secondary" type="button" onclick="document.getElementById('fontUploadInput').click()" title="Upload Custom Font">
+                                    <button class="btn btn-outline-secondary" type="button" data-csp-onclick="document.getElementById('fontUploadInput').click()" title="Upload Custom Font">
                                         <i class="fas fa-upload"></i>
                                     </button>
                                     {% endif %}
                                 </div>
                                 {% if current_user.role in ['super_admin', 'dept_admin'] %}
-                                <input type="file" id="fontUploadInput" class="d-none" accept=".ttf,.otf,.woff,.woff2" onchange="handleFontUpload(this)">
+                                <input type="file" id="fontUploadInput" class="d-none" accept=".ttf,.otf,.woff,.woff2" data-csp-onchange="handleFontUpload(this)">
                                 {% endif %}
                             </div>
                             <div class="col-4">
                                 <label class="small fw-bold text-muted mb-1">Size</label>
-                                <input type="number" id="propFontSize" class="form-control form-control-sm" oninput="updateStyle('fontSize', parseInt(this.value))">
+                                <input type="number" id="propFontSize" class="form-control form-control-sm" data-csp-oninput="updateStyle('fontSize', parseInt(this.value))">
                             </div>
                         </div>
                         
                         <div class="btn-group w-100 shadow-sm">
-                            <button class="btn btn-sm btn-outline-secondary" id="btnBold" onclick="toggleTextWeight()" title="Bold"><i class="fas fa-bold"></i></button>
-                            <button class="btn btn-sm btn-outline-secondary" id="btnItalic" onclick="toggleTextStyle()" title="Italic"><i class="fas fa-italic"></i></button>
-                            <button class="btn btn-sm btn-outline-secondary" onclick="updateStyle('textAlign', 'left')" title="Align Left"><i class="fas fa-align-left"></i></button>
-                            <button class="btn btn-sm btn-outline-secondary" onclick="updateStyle('textAlign', 'center')" title="Align Center"><i class="fas fa-align-center"></i></button>
-                            <button class="btn btn-sm btn-outline-secondary" onclick="updateStyle('textAlign', 'right')" title="Align Right"><i class="fas fa-align-right"></i></button>
+                            <button class="btn btn-sm btn-outline-secondary" id="btnBold" data-csp-onclick="toggleTextWeight()" title="Bold"><i class="fas fa-bold"></i></button>
+                            <button class="btn btn-sm btn-outline-secondary" id="btnItalic" data-csp-onclick="toggleTextStyle()" title="Italic"><i class="fas fa-italic"></i></button>
+                            <button class="btn btn-sm btn-outline-secondary" data-csp-onclick="updateStyle('textAlign', 'left')" title="Align Left"><i class="fas fa-align-left"></i></button>
+                            <button class="btn btn-sm btn-outline-secondary" data-csp-onclick="updateStyle('textAlign', 'center')" title="Align Center"><i class="fas fa-align-center"></i></button>
+                            <button class="btn btn-sm btn-outline-secondary" data-csp-onclick="updateStyle('textAlign', 'right')" title="Align Right"><i class="fas fa-align-right"></i></button>
                         </div>
                     </div>
                 </div>
@@ -295,7 +295,7 @@
                 </h2>
                 <div class="collapseImage accordion-collapse collapse show">
                     <div class="accordion-body p-3">
-                        <button class="btn btn-sm btn-outline-primary w-100 fw-bold shadow-sm" onclick="triggerReplaceImage()">
+                        <button class="btn btn-sm btn-outline-primary w-100 fw-bold shadow-sm" data-csp-onclick="triggerReplaceImage()">
                             <i class="fas fa-exchange-alt me-2"></i> Replace Image
                         </button>
                     </div>
@@ -311,7 +311,7 @@
                 <div class="collapseQR accordion-collapse collapse show">
                     <div class="accordion-body p-3">
                         <label class="small fw-bold text-muted mb-1">QR Link/Content</label>
-                        <input type="text" id="propQrData" class="form-control form-control-sm" oninput="updateQRData(this.value)">
+                        <input type="text" id="propQrData" class="form-control form-control-sm" data-csp-oninput="updateQRData(this.value)">
                     </div>
                 </div>
             </div>
@@ -325,22 +325,22 @@
                 <div class="collapseStyle accordion-collapse collapse show">
                     <div class="accordion-body p-3">
                         <label class="small fw-bold text-muted mb-1">Layer Opacity</label>
-                        <input type="range" class="form-range mb-3" id="propOpacity" min="0" max="1" step="0.1" onchange="updateStyle('opacity', parseFloat(this.value))">
+                        <input type="range" class="form-range mb-3" id="propOpacity" min="0" max="1" step="0.1" data-csp-onchange="updateStyle('opacity', parseFloat(this.value))">
                         
                         <div id="fillSection" class="row g-2 mb-3">
                             <div class="col-6">
                                 <label class="small fw-bold text-muted mb-1">Fill Color</label>
-                                <input type="color" class="form-control form-control-color w-100" id="propFill" onchange="updateStyle('fill', this.value)">
+                                <input type="color" class="form-control form-control-color w-100" id="propFill" data-csp-onchange="updateStyle('fill', this.value)">
                                 <div class="form-check mt-1">
-                                    <input class="form-check-input" type="checkbox" id="propNoFill" onchange="toggleNoFill(this.checked)">
+                                    <input class="form-check-input" type="checkbox" id="propNoFill" data-csp-onchange="toggleNoFill(this.checked)">
                                     <label class="form-check-label small text-muted">No Fill</label>
                                 </div>
                             </div>
                             <div class="col-6">
                                 <label class="small fw-bold text-muted mb-1">Stroke Color</label>
-                                <input type="color" class="form-control form-control-color w-100" id="propStroke" onchange="updateStyle('stroke', this.value)">
+                                <input type="color" class="form-control form-control-color w-100" id="propStroke" data-csp-onchange="updateStyle('stroke', this.value)">
                                 <label class="small fw-bold text-muted mt-1">Width</label>
-                                <input type="number" class="form-control form-control-sm" id="propStrokeWidth" min="0" onchange="updateStyle('strokeWidth', parseInt(this.value))">
+                                <input type="number" class="form-control form-control-sm" id="propStrokeWidth" min="0" data-csp-onchange="updateStyle('strokeWidth', parseInt(this.value))">
                             </div>
                         </div>
 
@@ -352,23 +352,23 @@
                             </div>
                             <label class="small text-muted mb-0">Angle</label>
                             <input type="range" class="form-range" id="gradAngle" min="0" max="360" value="0">
-                            <button class="btn btn-sm btn-outline-primary w-100 mt-1" onclick="applyGradient()">Apply Gradient</button>
+                            <button class="btn btn-sm btn-outline-primary w-100 mt-1" data-csp-onclick="applyGradient()">Apply Gradient</button>
                         </div>
 
                         <hr>
                         <label class="small fw-bold text-dark mb-2 d-block"><i class="fas fa-moon me-1 text-muted"></i> Drop Shadow</label>
                         <div class="row g-2 mb-2">
-                            <div class="col-6"><label class="small text-muted mb-1">Color</label><input type="color" class="form-control form-control-color w-100" id="propShadowColor" onchange="updateShadow()"></div>
-                            <div class="col-6"><label class="small text-muted mb-1">Blur</label><input type="number" class="form-control form-control-sm" id="propShadowBlur" min="0" onchange="updateShadow()"></div>
-                            <div class="col-6"><label class="small text-muted mb-1">Offset X</label><input type="number" class="form-control form-control-sm" id="propShadowOffsetX" onchange="updateShadow()"></div>
-                            <div class="col-6"><label class="small text-muted mb-1">Offset Y</label><input type="number" class="form-control form-control-sm" id="propShadowOffsetY" onchange="updateShadow()"></div>
+                            <div class="col-6"><label class="small text-muted mb-1">Color</label><input type="color" class="form-control form-control-color w-100" id="propShadowColor" data-csp-onchange="updateShadow()"></div>
+                            <div class="col-6"><label class="small text-muted mb-1">Blur</label><input type="number" class="form-control form-control-sm" id="propShadowBlur" min="0" data-csp-onchange="updateShadow()"></div>
+                            <div class="col-6"><label class="small text-muted mb-1">Offset X</label><input type="number" class="form-control form-control-sm" id="propShadowOffsetX" data-csp-onchange="updateShadow()"></div>
+                            <div class="col-6"><label class="small text-muted mb-1">Offset Y</label><input type="number" class="form-control form-control-sm" id="propShadowOffsetY" data-csp-onchange="updateShadow()"></div>
                         </div>
                     </div>
                 </div>
             </div>
 
             <div class="p-3 bg-light">
-                <button class="btn btn-sm btn-danger w-100 fw-bold shadow-sm" onclick="deleteSelected()"><i class="fas fa-trash-alt me-2"></i> Delete Layer</button>
+                <button class="btn btn-sm btn-danger w-100 fw-bold shadow-sm" data-csp-onclick="deleteSelected()"><i class="fas fa-trash-alt me-2"></i> Delete Layer</button>
             </div>
             
         </div>
@@ -426,6 +426,8 @@
     </div>
 </div>
 
-<script src="{{ url_for('static', filename='js/template_editor.js') }}"></script>
+<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/template_editor.js') }}"></script>
 {% endblock %}
+
+
 

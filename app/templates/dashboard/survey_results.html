@@ -21,7 +21,7 @@
                     <i class="fas fa-pen me-2 text-muted"></i> Edit
                 </a>
                 <button class="btn btn-white border fw-bold text-dark" 
-                        onclick="copySurveyUrl(event, '{{ url_for('main.public_survey', id=survey.id, _external=True) }}')">
+                        data-csp-onclick="copySurveyUrl(event, '{{ url_for('main.public_survey', id=survey.id, _external=True) }}')">
                     <i class="fas fa-link me-2 text-primary"></i> Copy Link
                 </button>
                 <a href="{{ url_for('main.export_survey_results', id=survey.id) }}" class="btn btn-success fw-bold text-white">
@@ -36,7 +36,7 @@
                 <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2">
                     <li>
                         <form action="{{ url_for('main.toggle_survey_status', id=survey.id) }}" method="POST" 
-                              onsubmit="return confirm('{{ 'Are you sure you want to CLOSE this survey? It will be removed from all active playlists.' if survey.active else 'Reopen this survey for new responses?' }}')">
+                              data-csp-onsubmit="return confirm('{{ 'Are you sure you want to CLOSE this survey? It will be removed from all active playlists.' if survey.active else 'Reopen this survey for new responses?' }}')">
                             <button type="submit" class="dropdown-item py-2">
                                 {% if survey.active %}
                                     <i class="fas fa-stop-circle me-2 text-danger"></i> Close Survey
@@ -48,12 +48,12 @@
                     </li>
                     <li><hr class="dropdown-divider"></li>
                     <li>
-                        <button class="dropdown-item py-2" onclick="location.reload()">
+                        <button class="dropdown-item py-2" data-csp-onclick="location.reload()">
                             <i class="fas fa-sync-alt me-2 text-primary"></i> Refresh Data
                         </button>
                     </li>
                     <li>
-                        <button class="dropdown-item py-2" onclick="window.print()">
+                        <button class="dropdown-item py-2" data-csp-onclick="window.print()">
                             <i class="fas fa-print me-2 text-muted"></i> Print Report
                         </button>
                     </li>
@@ -200,7 +200,7 @@
     </div>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
     function copySurveyUrl(event, url) {
         const btn = event.currentTarget;
         const originalHTML = btn.innerHTML;
@@ -241,3 +241,4 @@
     }
 </script>
 {% endblock %}
+

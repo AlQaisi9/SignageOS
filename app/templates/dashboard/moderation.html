@@ -2,6 +2,49 @@
 
 {% block content %}
 <style>
+    .queue-card {
+        border: 1px solid #e9ecef;
+        border-radius: 12px;
+        overflow: hidden;
+        background: #fff;
+    }
+    .queue-card .card-header {
+        background: #fff;
+        border-bottom: 1px solid #edf2f7;
+        padding: 0.7rem 0.9rem;
+    }
+    .queue-card-title {
+        display: flex;
+        align-items: center;
+        gap: 0.55rem;
+        font-size: 0.9rem;
+        line-height: 1.2;
+    }
+    .queue-card-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        background: rgba(13, 110, 253, 0.1);
+        color: #0d6efd;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.8rem;
+        flex-shrink: 0;
+    }
+    .queue-card-count {
+        margin-left: auto;
+        font-size: 0.72rem;
+        font-weight: 700;
+    }
+    .queue-list .list-group-item {
+        border-color: #edf2f7;
+        padding: 0.6rem 0.75rem;
+    }
+    .queue-empty {
+        font-style: italic;
+        color: #6c757d;
+    }
     .creator-tag {
         font-size: 0.72rem;
         color: #6c757d;
@@ -28,11 +71,42 @@
     .category-item {
         display: flex;
         justify-content: space-between;
-        align-items: start;
+        align-items: center;
         gap: 10px;
     }
     .category-meta {
         min-width: 0;
+    }
+    .media-section-title {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        font-size: 1rem;
+    }
+    .media-section-divider {
+        border-top: 1px solid #e9ecef;
+        padding-top: 0.9rem;
+        margin-top: 0.4rem;
+    }
+    .media-empty-card {
+        border: 1px dashed #cfd8e3;
+        border-radius: 12px;
+        background: #f8fafc;
+        text-align: center;
+        padding: 2.4rem 1.2rem;
+    }
+    .media-empty-icon {
+        width: 62px;
+        height: 62px;
+        border-radius: 50%;
+        background: #ffffff;
+        border: 1px solid #dbe2ea;
+        color: #6b7280;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.35rem;
+        margin-bottom: 0.9rem;
     }
 </style>
 
@@ -44,13 +118,22 @@
             <p class="text-muted m-0 small">Review and approve content before it goes live.</p>
         </div>
         <div>
-            {% set total_pending = media|length + pending_playlists|length + pending_surveys|length + pending_templates|length + pending_screens|length + pending_groups|length %}
+            {% set total_pending = media|length + pending_playlists|length + pending_surveys|length + pending_templates|length + pending_screens|length + pending_groups|length + pending_music_sequences|length %}
             <span class="badge bg-warning text-dark border shadow-sm fs-6">
                 {{ total_pending }} Pending
             </span>
         </div>
     </div>
 
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h5 class="media-section-title fw-bold m-0">
+            <i class="fas fa-photo-video text-primary"></i>
+            Pending Media Review
+        </h5>
+        <span class="badge rounded-pill text-bg-light border">{{ media|length }} media</span>
+    </div>
+
+    {% if media %}
     <div class="card border-0 shadow-sm mb-4">
         <div class="card-body p-2 d-flex flex-column flex-md-row justify-content-between align-items-center gap-3">
             
@@ -71,10 +154,10 @@
                 <div id="bulkActions" class="d-none align-items-center justify-content-center justify-content-md-start">
                     <span class="text-muted small me-2 text-nowrap"><span id="selectedCount" class="fw-bold text-dark">0</span> selected</span>
                     <div class="btn-group shadow-sm">
-                        <button type="button" class="btn btn-success btn-sm text-white fw-bold" onclick="submitBulk('approve')">
+                        <button type="button" class="btn btn-success btn-sm text-white fw-bold" data-csp-onclick="submitBulk('approve')">
                             <i class="fas fa-check me-1"></i> Approve
                         </button>
-                        <button type="button" class="btn btn-outline-danger btn-sm bg-white" onclick="submitBulk('reject')">
+                        <button type="button" class="btn btn-outline-danger btn-sm bg-white" data-csp-onclick="submitBulk('reject')">
                             <i class="fas fa-times me-1"></i> Reject
                         </button>
                     </div>
@@ -86,8 +169,8 @@
             </div>
 
             <div class="btn-group btn-group-sm shadow-sm mobile-w-100 d-flex flex-shrink-0">
-                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
-                <button type="button" class="btn btn-light border flex-fill" id="btnList" onclick="switchView('list')"><i class="fas fa-list"></i></button>
+                <button type="button" class="btn btn-secondary flex-fill" id="btnGrid" data-csp-onclick="switchView('grid')"><i class="fas fa-th-large"></i></button>
+                <button type="button" class="btn btn-light border flex-fill" id="btnList" data-csp-onclick="switchView('list')"><i class="fas fa-list"></i></button>
             </div>
         </div>
     </div>
@@ -95,14 +178,14 @@
     <div id="gridView" class="row g-3 g-md-4 view-container media-review-pane">
         {% for item in media %}
         <div class="col-6 col-md-4 col-lg-3 col-xl-2">
-            <div class="card h-100 border-0 shadow-sm position-relative selection-card" id="card-{{ item.id }}" onclick="toggleSelect({{ item.id }})">
+            <div class="card h-100 border-0 shadow-sm position-relative selection-card" id="card-{{ item.id }}" data-csp-onclick="toggleSelect({{ item.id }})">
                 
                 <div class="position-absolute top-0 start-0 p-2 z-3">
                     <input type="checkbox" class="form-check-input visual-checkbox shadow-sm grid-checkbox" id="chk-grid-{{ item.id }}" disabled>
                 </div>
 
                 <div class="ratio ratio-16x9 bg-light border-bottom rounded-top overflow-hidden preview-trigger"
-                     onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'youtube']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
+                     data-csp-onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'youtube']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
                     
                     {% if item.file_type == 'image' %}
                         <img src="{{ r2_domain }}/{{ item.filename }}" class="media-cover">
@@ -114,7 +197,7 @@
                          <div class="media-badge-wrapper"><div class="media-badge-box badge-youtube shadow-sm"><i class="fab fa-youtube"></i></div></div>
                     {% else %}
                         <div class="d-flex align-items-center justify-content-center h-100 bg-white text-info">
-                            <img src="https://www.google.com/s2/favicons?domain={{ item.filename }}&sz=128" class="favicon-lg" onerror="this.classList.add('d-none'); this.nextElementSibling.classList.remove('d-none');">
+                            <img src="https://www.google.com/s2/favicons?domain={{ item.filename }}&sz=128" class="favicon-lg" data-csp-onerror="this.classList.add('d-none'); this.nextElementSibling.classList.remove('d-none');">
                             <i class="fas fa-globe fa-3x d-none"></i>
                         </div>
                     {% endif %}
@@ -134,12 +217,12 @@
                     
                     <div class="mt-auto d-flex gap-2">
                         <button class="btn btn-success btn-sm flex-grow-1 py-1" title="Approve"
-                                onclick="handleApproveClick(event, {{ item.id }}, '{{ item.name }}', {{ item.folder_id if item.folder_id else 'null' }})">
+                                data-csp-onclick="handleApproveClick(event, {{ item.id }}, '{{ item.name }}', {{ item.folder_id if item.folder_id else 'null' }})">
                             <i class="fas fa-check"></i>
                         </button>
 
                         <form action="{{ url_for('main.reject_media', id=item.id) }}" method="POST" class="flex-grow-1">
-                            <button class="btn btn-outline-danger btn-sm w-100 py-1" title="Reject" onclick="event.stopPropagation()"><i class="fas fa-times"></i></button>
+                            <button class="btn btn-outline-danger btn-sm w-100 py-1" title="Reject" data-csp-onclick="event.stopPropagation()"><i class="fas fa-times"></i></button>
                         </form>
                     </div>
                 </div>
@@ -156,16 +239,16 @@
                         <th style="width: 40px;"></th>
                         <th>Preview</th>
                         <th>File Info</th>
-                        <th>Uploader</th>
+                        <th>Contributor</th>
                         <th>Department</th>
                         <th class="text-end">Decision</th>
                     </tr>
                 </thead>
                 <tbody>
                     {% for item in media %}
-                    <tr id="row-{{ item.id }}" onclick="toggleSelect({{ item.id }})" class="cursor-pointer">
+                    <tr id="row-{{ item.id }}" data-csp-onclick="toggleSelect({{ item.id }})" class="cursor-pointer">
                         <td><input type="checkbox" class="form-check-input visual-checkbox" id="chk-list-{{ item.id }}" disabled></td>
-                        <td onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'youtube']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
+                        <td data-csp-onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'youtube']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
                             {% if item.file_type == 'image' %}
                                 <img src="{{ r2_domain }}/{{ item.filename }}" width="60" height="40" class="rounded object-fit-cover border">
                             {% else %}
@@ -183,10 +266,10 @@
                         <td class="text-end">
                             <div class="d-inline-flex gap-2">
                                 <form action="{{ url_for('main.approve_media', id=item.id) }}" method="POST">
-                                    <button class="btn btn-sm btn-success text-white decision-btn" title="Approve" onclick="handleApproveClick(event, {{ item.id }}, '{{ item.name }}', {{ item.folder_id if item.folder_id else 'null' }})"><i class="fas fa-check"></i></button>
+                                    <button class="btn btn-sm btn-success text-white decision-btn" title="Approve" data-csp-onclick="handleApproveClick(event, {{ item.id }}, '{{ item.name }}', {{ item.folder_id if item.folder_id else 'null' }})"><i class="fas fa-check"></i></button>
                                 </form>
                                 <form action="{{ url_for('main.reject_media', id=item.id) }}" method="POST">
-                                    <button class="btn btn-sm btn-outline-danger decision-btn" title="Reject" onclick="event.stopPropagation()"><i class="fas fa-times"></i></button>
+                                    <button class="btn btn-sm btn-outline-danger decision-btn" title="Reject" data-csp-onclick="event.stopPropagation()"><i class="fas fa-times"></i></button>
                                 </form>
                             </div>
                         </td>
@@ -196,14 +279,36 @@
             </table>
         </div>
     </div>
+    {% else %}
+    <div class="media-empty-card mb-4">
+        <div class="media-empty-icon">
+            <i class="fas fa-photo-video"></i>
+        </div>
+        <h5 class="fw-bold mb-2">No pending media files</h5>
+        <p class="text-muted mb-0">
+            Media approvals appear here. Other content types are listed in the queue cards below.
+        </p>
+    </div>
+    {% endif %}
+
+    <div class="d-flex justify-content-between align-items-center media-section-divider mb-3">
+        <h5 class="media-section-title fw-bold m-0">
+            <i class="fas fa-layer-group text-primary"></i>
+            Other Pending Items
+        </h5>
+    </div>
 
     <div class="row g-4 mt-1">
         <div class="col-12 col-lg-4">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-header bg-white">
-                    <h6 class="fw-bold m-0"><i class="fas fa-list text-primary me-2"></i>Pending Playlists ({{ pending_playlists|length }})</h6>
+            <div class="card queue-card h-100">
+                <div class="card-header">
+                    <h6 class="queue-card-title fw-bold m-0">
+                        <span class="queue-card-icon"><i class="fas fa-list"></i></span>
+                        <span>Pending Playlists</span>
+                        <span class="badge rounded-pill text-bg-light border queue-card-count">{{ pending_playlists|length }}</span>
+                    </h6>
                 </div>
-                <div class="list-group list-group-flush category-scroll">
+                <div class="list-group list-group-flush category-scroll queue-list">
                     {% for mod, pl in pending_playlists %}
                     <div class="list-group-item category-item">
                         <div class="category-meta">
@@ -224,18 +329,22 @@
                         </div>
                     </div>
                     {% else %}
-                    <div class="list-group-item text-muted small">No pending playlists.</div>
+                    <div class="list-group-item queue-empty small">No pending playlists.</div>
                     {% endfor %}
                 </div>
             </div>
         </div>
 
         <div class="col-12 col-lg-4">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-header bg-white">
-                    <h6 class="fw-bold m-0"><i class="fas fa-object-ungroup text-warning me-2"></i>Pending Templates ({{ pending_templates|length }})</h6>
+            <div class="card queue-card h-100">
+                <div class="card-header">
+                    <h6 class="queue-card-title fw-bold m-0">
+                        <span class="queue-card-icon"><i class="fas fa-object-ungroup"></i></span>
+                        <span>Pending Templates</span>
+                        <span class="badge rounded-pill text-bg-light border queue-card-count">{{ pending_templates|length }}</span>
+                    </h6>
                 </div>
-                <div class="list-group list-group-flush category-scroll">
+                <div class="list-group list-group-flush category-scroll queue-list">
                     {% for mod, tpl in pending_templates %}
                     <div class="list-group-item category-item">
                         <div class="category-meta">
@@ -256,18 +365,22 @@
                         </div>
                     </div>
                     {% else %}
-                    <div class="list-group-item text-muted small">No pending templates.</div>
+                    <div class="list-group-item queue-empty small">No pending templates.</div>
                     {% endfor %}
                 </div>
             </div>
         </div>
 
         <div class="col-12 col-lg-4">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-header bg-white">
-                    <h6 class="fw-bold m-0"><i class="fas fa-poll text-success me-2"></i>Pending Surveys ({{ pending_surveys|length }})</h6>
+            <div class="card queue-card h-100">
+                <div class="card-header">
+                    <h6 class="queue-card-title fw-bold m-0">
+                        <span class="queue-card-icon"><i class="fas fa-poll"></i></span>
+                        <span>Pending Surveys</span>
+                        <span class="badge rounded-pill text-bg-light border queue-card-count">{{ pending_surveys|length }}</span>
+                    </h6>
                 </div>
-                <div class="list-group list-group-flush category-scroll">
+                <div class="list-group list-group-flush category-scroll queue-list">
                     {% for mod, s in pending_surveys %}
                     <div class="list-group-item category-item">
                         <div class="category-meta">
@@ -288,7 +401,7 @@
                         </div>
                     </div>
                     {% else %}
-                    <div class="list-group-item text-muted small">No pending surveys.</div>
+                    <div class="list-group-item queue-empty small">No pending surveys.</div>
                     {% endfor %}
                 </div>
             </div>
@@ -296,17 +409,57 @@
     </div>
 
     <div class="row g-4 mt-1">
-        <div class="col-12 col-lg-6">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-header bg-white">
-                    <h6 class="fw-bold m-0"><i class="fas fa-desktop text-info me-2"></i>Pending Screens ({{ pending_screens|length }})</h6>
+        <div class="col-12 col-lg-4">
+            <div class="card queue-card h-100">
+                <div class="card-header">
+                    <h6 class="queue-card-title fw-bold m-0">
+                        <span class="queue-card-icon"><i class="fas fa-music"></i></span>
+                        <span>Pending Audio Sequences</span>
+                        <span class="badge rounded-pill text-bg-light border queue-card-count">{{ pending_music_sequences|length }}</span>
+                    </h6>
                 </div>
-                <div class="list-group list-group-flush category-scroll">
+                <div class="list-group list-group-flush category-scroll queue-list">
+                    {% for mod, seq in pending_music_sequences %}
+                    <div class="list-group-item category-item">
+                        <div class="category-meta">
+                            <div class="fw-bold text-truncate">{{ seq.name }}
+                                <a href="{{ url_for('main.manage_music_sequence', id=seq.id) }}" target="_blank" class="small text-decoration-none ms-1">
+                                    <i class="fas fa-up-right-from-square me-1"></i>
+                                </a>
+                            </div>
+                            <small class="creator-tag d-block"><i class="fas fa-user-tag me-1"></i>{{ mod.creator.username if mod.creator else 'Unknown' }}</small>
+                        </div>
+                        <div class="d-inline-flex gap-1">
+                            <form action="{{ url_for('main.approve_entity', entity_type='music_sequence', entity_id=seq.id) }}" method="POST">
+                                <button class="btn btn-success btn-sm decision-btn" title="Approve"><i class="fas fa-check"></i></button>
+                            </form>
+                            <form action="{{ url_for('main.reject_entity', entity_type='music_sequence', entity_id=seq.id) }}" method="POST">
+                                <button class="btn btn-outline-danger btn-sm decision-btn" title="Reject"><i class="fas fa-times"></i></button>
+                            </form>
+                        </div>
+                    </div>
+                    {% else %}
+                    <div class="list-group-item queue-empty small">No pending audio sequences.</div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-lg-4">
+            <div class="card queue-card h-100">
+                <div class="card-header">
+                    <h6 class="queue-card-title fw-bold m-0">
+                        <span class="queue-card-icon"><i class="fas fa-desktop"></i></span>
+                        <span>Pending Screens</span>
+                        <span class="badge rounded-pill text-bg-light border queue-card-count">{{ pending_screens|length }}</span>
+                    </h6>
+                </div>
+                <div class="list-group list-group-flush category-scroll queue-list">
                     {% for mod, sc in pending_screens %}
                     <div class="list-group-item category-item">
                         <div class="category-meta">
                             <div class="fw-bold text-truncate">{{ sc.name }}
-                                <a href="{{ url_for('main.player', screen_identifier=sc.slug) }}" target="_blank" class="small text-decoration-none ms-1">
+                                <a href="{{ player_url_for_screen(sc) }}" target="_blank" class="small text-decoration-none ms-1">
                                     <i class="fas fa-up-right-from-square me-1"></i>
                                 </a>
                             </div>
@@ -322,18 +475,22 @@
                         </div>
                     </div>
                     {% else %}
-                    <div class="list-group-item text-muted small">No pending screens.</div>
+                    <div class="list-group-item queue-empty small">No pending screens.</div>
                     {% endfor %}
                 </div>
             </div>
         </div>
 
-        <div class="col-12 col-lg-6">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-header bg-white">
-                    <h6 class="fw-bold m-0"><i class="fas fa-layer-group text-secondary me-2"></i>Pending Screen Groups ({{ pending_groups|length }})</h6>
+        <div class="col-12 col-lg-4">
+            <div class="card queue-card h-100">
+                <div class="card-header">
+                    <h6 class="queue-card-title fw-bold m-0">
+                        <span class="queue-card-icon"><i class="fas fa-layer-group"></i></span>
+                        <span>Pending Screen Groups</span>
+                        <span class="badge rounded-pill text-bg-light border queue-card-count">{{ pending_groups|length }}</span>
+                    </h6>
                 </div>
-                <div class="list-group list-group-flush category-scroll">
+                <div class="list-group list-group-flush category-scroll queue-list">
                     {% for mod, grp in pending_groups %}
                     <div class="list-group-item category-item">
                         <div class="category-meta">
@@ -354,7 +511,7 @@
                         </div>
                     </div>
                     {% else %}
-                    <div class="list-group-item text-muted small">No pending screen groups.</div>
+                    <div class="list-group-item queue-empty small">No pending screen groups.</div>
                     {% endfor %}
                 </div>
             </div>
@@ -401,14 +558,19 @@
     </div>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
     let selectedIds = new Set();
-    document.addEventListener('DOMContentLoaded', () => { switchView(localStorage.getItem('modView') || 'grid'); });
+    document.addEventListener('DOMContentLoaded', () => {
+        if (document.getElementById('gridView') && document.getElementById('listView')) {
+            switchView(localStorage.getItem('modView') || 'grid');
+        }
+    });
 
     function switchView(view) {
         localStorage.setItem('modView', view);
         const grid = document.getElementById('gridView'), list = document.getElementById('listView');
         const btnG = document.getElementById('btnGrid'), btnL = document.getElementById('btnList');
+        if (!grid || !list || !btnG || !btnL) return;
         if (view === 'grid') {
             grid.classList.remove('d-none'); list.classList.add('d-none');
             btnG.classList.replace('btn-light', 'btn-secondary'); btnL.classList.replace('btn-secondary', 'btn-light');
@@ -436,8 +598,10 @@
         
         const actions = document.getElementById('bulkActions');
         const emptyHint = document.getElementById('emptyStateHint');
-        document.getElementById('selectedCount').innerText = selectedIds.size;
+        const selectedCountEl = document.getElementById('selectedCount');
+        if (selectedCountEl) selectedCountEl.innerText = selectedIds.size;
         
+        if (!actions) return;
         if (selectedIds.size > 0) {
             actions.classList.remove('d-none'); actions.classList.add('d-flex');
             if(emptyHint) emptyHint.classList.add('d-none');
@@ -568,3 +732,5 @@
     }
 </script>
 {% endblock %}
+
+

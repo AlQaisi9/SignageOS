@@ -3,7 +3,7 @@
 // ==========================================
 // 1. SETUP & SERVICE WORKER
 // ==========================================
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !PREVIEW_MODE) {
     navigator.serviceWorker.register('/static/js/sw.js')
         .then(reg => console.log('✅ Service Worker Registered'))
         .catch(err => console.log('⚠️ SW Fail'));
@@ -12,40 +12,50 @@ if ('serviceWorker' in navigator) {
 // ==========================================
 // 2. SOCKET & STATE MANAGEMENT
 // ==========================================
-const socket = io();
+const socket = PREVIEW_MODE ? null : io();
 let zones = {}; // Stores active ZoneController instances: { 'zone_1': instance, 'zone_2': instance }
 let currentLayoutHash = ''; // Changed from currentLayout to be more descriptive
 let currentTickerHash = "";
 let heartbeatInterval;
+let backgroundMusicController = null;
+let serverForceMuteZoneMedia = false;
+const SYNC_ENDPOINT = String(API_ENDPOINT || '').replaceAll('&amp;', '&');
 
-socket.on('connect', () => {
-    console.log("⚡ Connected");
-    sendHeartbeat();
-    if (heartbeatInterval) clearInterval(heartbeatInterval);
-    heartbeatInterval = setInterval(sendHeartbeat, 5000);
+if (socket) {
+    socket.on('connect', () => {
+        console.log('Connected');
+        sendHeartbeat();
+        if (heartbeatInterval) clearInterval(heartbeatInterval);
+        heartbeatInterval = setInterval(sendHeartbeat, 5000);
+        fetchData();
+    });
+} else {
+    // Preview mode: fetch immediately instead of waiting for a socket handshake.
     fetchData();
-});
-
-function sendHeartbeat() {
-    socket.emit('screen_heartbeat', { screen_id: SCREEN_ID });
 }
 
-socket.on('playlist_update', fetchData);
-socket.on('ticker_update', (data) => updateTicker(data.message, data.active));
-socket.on('identify_screen', (data) => showIdentityOverlay(data.name));
-socket.on('emergency_broadcast', (data) => {
-    const overlay = document.getElementById('emergency-overlay');
-    const msg = document.getElementById('emergency-msg');
-    if (data.active) {
-        msg.innerText = data.message || "EMERGENCY ALERT";
-        overlay.style.display = 'flex';
-        // Optional: Pause all zones?
-    } else {
-        overlay.style.display = 'none';
-        // Resume handled by zone logic
-    }
-});
+function sendHeartbeat() {
+    if (!socket) return;
+    socket.emit('screen_heartbeat', { screen_id: SCREEN_ID, token: SCREEN_TOKEN || '' });
+}
 
+if (socket) {
+    socket.on('playlist_update', fetchData);
+    socket.on('ticker_update', (data) => updateTicker(data.message, data.active));
+    socket.on('identify_screen', (data) => showIdentityOverlay(data.name));
+    socket.on('emergency_broadcast', (data) => {
+        const overlay = document.getElementById('emergency-overlay');
+        const msg = document.getElementById('emergency-msg');
+        if (data.active) {
+            msg.innerText = data.message || 'EMERGENCY ALERT';
+            overlay.style.display = 'flex';
+            // Optional: Pause all zones?
+        } else {
+            overlay.style.display = 'none';
+            // Resume handled by zone logic
+        }
+    });
+}
 
 // ==========================================
 // 3. YOUTUBE API GLOBAL LOADER
@@ -63,19 +73,258 @@ window.onYouTubeIframeAPIReady = function() {
 
 
 // ==========================================
-// 4. ZONE CONTROLLER (The Playback Engine)
+// 4. BACKGROUND MUSIC CONTROLLER
+// ==========================================
+class BackgroundMusicController {
+    constructor() {
+        this.sequence = null;
+        this.sequenceHash = '';
+        this.currentIndex = -1;
+        this.masterVolume = 1;
+        this.progressTimer = null;
+        this.currentTrack = null;
+        this.awaitingUserGesture = false;
+        this.resumeRetryTimer = null;
+
+        this.audio = document.createElement('audio');
+        this.audio.preload = 'auto';
+        this.audio.autoplay = true;
+        this.audio.style.display = 'none';
+        // Mark background-sequence audio so parent preview muting can skip it.
+        this.audio.dataset.bgSequenceAudio = '1';
+        document.body.appendChild(this.audio);
+
+        this.audio.onended = () => this.playNext();
+        this.audio.onerror = () => this.playNext();
+        this.bindUserGestureResume();
+    }
+
+    setMasterVolume(globalVolume) {
+        const parsed = Number(globalVolume);
+        const safe = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 0), 100) : 100;
+        this.masterVolume = safe / 100;
+        this.updateVolumeEnvelope();
+    }
+
+    setSequence(sequencePayload) {
+        const nextHash = JSON.stringify(sequencePayload || null);
+        if (nextHash === this.sequenceHash) return;
+        this.sequenceHash = nextHash;
+
+        if (!sequencePayload || !Array.isArray(sequencePayload.items) || sequencePayload.items.length === 0) {
+            this.stop();
+            return;
+        }
+
+        this.sequence = {
+            id: sequencePayload.id,
+            name: sequencePayload.name || 'Background Music',
+            loop_enabled: sequencePayload.loop_enabled !== false,
+            items: sequencePayload.items.slice()
+        };
+        this.currentIndex = -1;
+        this.resetTrackState();
+        this.playNext();
+    }
+
+    isActive() {
+        return !!(this.sequence && Array.isArray(this.sequence.items) && this.sequence.items.length);
+    }
+
+    stop() {
+        this.sequence = null;
+        this.currentIndex = -1;
+        this.resetTrackState();
+    }
+
+    resetTrackState() {
+        if (this.progressTimer) {
+            clearInterval(this.progressTimer);
+            this.progressTimer = null;
+        }
+        if (this.resumeRetryTimer) {
+            clearInterval(this.resumeRetryTimer);
+            this.resumeRetryTimer = null;
+        }
+        this.currentTrack = null;
+        try {
+            this.audio.pause();
+            this.audio.removeAttribute('src');
+            this.audio.load();
+        } catch (e) {}
+    }
+
+    playNext() {
+        if (!this.isActive()) {
+            this.stop();
+            return;
+        }
+
+        this.currentIndex += 1;
+        if (this.currentIndex >= this.sequence.items.length) {
+            if (!this.sequence.loop_enabled) {
+                this.stop();
+                return;
+            }
+            this.currentIndex = 0;
+        }
+
+        const track = this.sequence.items[this.currentIndex];
+        if (!track || !track.url) {
+            this.playNext();
+            return;
+        }
+        this.playTrack(track);
+    }
+
+    playTrack(track) {
+        this.resetTrackState();
+        this.currentTrack = track;
+
+        const startOffset = this.safeNonNegative(track.start_offset_sec);
+        const endOffset = this.safeOptionalEnd(track.end_offset_sec, startOffset);
+        const fadeIn = this.safeNonNegative(track.fade_in_sec);
+        const fadeOut = this.safeNonNegative(track.fade_out_sec);
+
+        this.currentTrack._runtime = {
+            startOffset,
+            endOffset,
+            fadeIn,
+            fadeOut
+        };
+
+        const onLoaded = () => {
+            try {
+                if (startOffset > 0 && Number.isFinite(this.audio.duration) && startOffset < this.audio.duration) {
+                    this.audio.currentTime = startOffset;
+                }
+            } catch (e) {}
+
+            this.updateVolumeEnvelope();
+
+            this.progressTimer = setInterval(() => {
+                if (!this.currentTrack) return;
+                const now = this.audio.currentTime || 0;
+
+                if (endOffset !== null && now >= endOffset) {
+                    this.playNext();
+                    return;
+                }
+
+                this.updateVolumeEnvelope();
+            }, 120);
+        };
+
+        this.audio.onloadedmetadata = onLoaded;
+        this.audio.src = track.url;
+        this.audio.load();
+        this.audio.muted = true;
+        this.audio.play().then(() => {
+            this.awaitingUserGesture = false;
+            this.audio.muted = false;
+            this.updateVolumeEnvelope();
+        }).catch((err) => {
+            this.awaitingUserGesture = true;
+            this.startAutoResumeRetry();
+            console.warn('Background music autoplay failed:', err);
+        });
+    }
+
+    bindUserGestureResume() {
+        const resume = () => {
+            if (!this.awaitingUserGesture || !this.currentTrack) return;
+            this.audio.play().then(() => {
+                this.awaitingUserGesture = false;
+                if (this.resumeRetryTimer) {
+                    clearInterval(this.resumeRetryTimer);
+                    this.resumeRetryTimer = null;
+                }
+                this.audio.muted = false;
+                this.updateVolumeEnvelope();
+            }).catch(() => {});
+        };
+        ['pointerdown', 'touchstart', 'keydown'].forEach((evt) => {
+            window.addEventListener(evt, resume, { passive: true });
+        });
+    }
+
+    startAutoResumeRetry() {
+        if (this.resumeRetryTimer) return;
+        this.resumeRetryTimer = setInterval(() => {
+            if (!this.awaitingUserGesture || !this.currentTrack) {
+                clearInterval(this.resumeRetryTimer);
+                this.resumeRetryTimer = null;
+                return;
+            }
+            this.audio.play().then(() => {
+                this.awaitingUserGesture = false;
+                clearInterval(this.resumeRetryTimer);
+                this.resumeRetryTimer = null;
+                this.audio.muted = false;
+                this.updateVolumeEnvelope();
+            }).catch(() => {});
+        }, 1500);
+    }
+
+    updateVolumeEnvelope() {
+        if (!this.currentTrack || !this.currentTrack._runtime) return;
+
+        const runtime = this.currentTrack._runtime;
+        const currentTime = this.audio.currentTime || 0;
+        const trackStart = runtime.startOffset || 0;
+        const fadeIn = runtime.fadeIn || 0;
+        const fadeOut = runtime.fadeOut || 0;
+
+        let trackEnd = runtime.endOffset;
+        if (trackEnd === null && Number.isFinite(this.audio.duration)) {
+            trackEnd = this.audio.duration;
+        }
+
+        const elapsed = Math.max(currentTime - trackStart, 0);
+        const inFactor = fadeIn > 0 ? Math.min(elapsed / fadeIn, 1) : 1;
+
+        let outFactor = 1;
+        if (fadeOut > 0 && Number.isFinite(trackEnd)) {
+            const remaining = Math.max(trackEnd - currentTime, 0);
+            outFactor = Math.min(Math.max(remaining / fadeOut, 0), 1);
+        }
+
+        const envelope = Math.min(inFactor, outFactor);
+        this.audio.volume = Math.min(Math.max(this.masterVolume * envelope, 0), 1);
+    }
+
+    safeNonNegative(value) {
+        const parsed = Number(value);
+        if (!Number.isFinite(parsed)) return 0;
+        return Math.max(parsed, 0);
+    }
+
+    safeOptionalEnd(value, startOffset) {
+        const parsed = Number(value);
+        if (!Number.isFinite(parsed)) return null;
+        if (parsed <= startOffset) return null;
+        return parsed;
+    }
+}
+
+// ==========================================
+// 5. ZONE CONTROLLER (The Playback Engine)
 // ==========================================
 class ZoneController {
-    constructor(containerId, playlist, zoneConfig, globalVolume, volumeOverride) {
+    constructor(containerId, playlist, zoneConfig, globalVolume, volumeOverride, forceMute = false) {
         this.containerId = containerId;
         this.container = document.getElementById(containerId);
         this.playlist = playlist || [];
         this.ytPlayer = null;
+        this.forceMute = !!forceMute;
 
         const zVol = (zoneConfig && zoneConfig.volume !== undefined) ? zoneConfig.volume : 100;
         const gVol = (globalVolume !== undefined) ? globalVolume : 100;
 
-        if (volumeOverride) {
+        if (this.forceMute) {
+            this.volumeFactor = 0;
+            console.log(`[${containerId}] Volume: muted (Background Music Override)`);
+        } else if (volumeOverride) {
             this.volumeFactor = (gVol / 100); 
             console.log(`[${containerId}] Volume: ${gVol}% (Global Override)`);
         } else {
@@ -117,12 +366,15 @@ class ZoneController {
     }
 
     // --- Apply Volume Immediately ---
-    applyVolume(zoneConfig, globalVolume, volumeOverride) {
+    applyVolume(zoneConfig, globalVolume, volumeOverride, forceMute = this.forceMute) {
+        this.forceMute = !!forceMute;
         // 1. Recalculate Factor
         const zVol = (zoneConfig && zoneConfig.volume !== undefined) ? zoneConfig.volume : 100;
         const gVol = (globalVolume !== undefined) ? globalVolume : 100;
 
-        if (volumeOverride) {
+        if (this.forceMute) {
+            this.volumeFactor = 0;
+        } else if (volumeOverride) {
             this.volumeFactor = (gVol / 100);
         } else {
             this.volumeFactor = (zVol / 100) * (gVol / 100);
@@ -293,6 +545,7 @@ class ZoneController {
                         const iframe = event.target.getIframe();
                         if (iframe) {
                             iframe.style.pointerEvents = "none";
+                            iframe.referrerPolicy = "no-referrer";
                         }
                     },
                     onStateChange: (event) => {
@@ -308,10 +561,16 @@ class ZoneController {
 
         // --- 3. WEB ---
         else if (item.type === 'web') {
+            const safeUrl = coerceSafeHttpUrl(item.url);
+            if (!safeUrl) {
+                this.playNext();
+                return;
+            }
             const el = document.createElement('iframe');
-            el.src = item.url;
+            el.src = safeUrl;
             el.className = slideClass;
             el.style.cssText = "width:100%; height:100%; border:none;";
+            el.referrerPolicy = "no-referrer";
             this.container.appendChild(el);
         }
 
@@ -335,6 +594,17 @@ class ZoneController {
     }
 }
 
+function coerceSafeHttpUrl(rawUrl) {
+    try {
+        const parsed = new URL(String(rawUrl || ''), window.location.origin);
+        const protocol = (parsed.protocol || '').toLowerCase();
+        if (protocol !== 'http:' && protocol !== 'https:') return null;
+        return parsed.href;
+    } catch (e) {
+        return null;
+    }
+}
+
 // ==========================================
 // 5. MAIN FETCH & LAYOUT LOGIC
 // ==========================================
@@ -343,7 +613,7 @@ async function fetchData() {
         const loader = document.getElementById('loader');
         if(loader) loader.style.display = 'none'; // Hide global loader once data arrives
         
-        const res = await fetch(API_ENDPOINT);
+        const res = await fetch(SYNC_ENDPOINT);
         if (!res.ok) throw new Error("API Error");
         const data = await res.json();
 
@@ -358,6 +628,13 @@ async function fetchData() {
         const newLayoutHash = JSON.stringify(data.layout_config);
         const globalVolume = data.global_volume;
         const volumeOverride = data.volume_override;
+        if (!backgroundMusicController) {
+            backgroundMusicController = new BackgroundMusicController();
+        }
+        backgroundMusicController.setMasterVolume(globalVolume);
+        backgroundMusicController.setSequence(data.background_music || null);
+        serverForceMuteZoneMedia = !!data.force_mute_zone_media;
+        const forceMuteZoneMedia = serverForceMuteZoneMedia || backgroundMusicController.isActive();
         if (newLayoutHash !== currentLayoutHash) {
             console.log(`📐 Layout Change Detected. Rebuilding DOM...`);
             buildLayout(data.layout_config);
@@ -371,10 +648,6 @@ async function fetchData() {
             // Check if this zone exists in our built DOM
             if (document.getElementById(zoneId)) {
 
-
-                // Safe lookup to prevent errors if config is missing
-                const configArray = data.layout_config || [];
-
                 const zoneConfig = (data.layout_config || []).find(z => z.id === zoneId) || { volume: 100 };
 
                 if (!zones[zoneId]) {
@@ -383,10 +656,11 @@ async function fetchData() {
                         data.zones[zoneId],
                         zoneConfig,
                         globalVolume,
-                        volumeOverride
+                        volumeOverride,
+                        forceMuteZoneMedia
                     );
                 } else {
-                    zones[zoneId].applyVolume(zoneConfig, globalVolume, volumeOverride);
+                    zones[zoneId].applyVolume(zoneConfig, globalVolume, volumeOverride, forceMuteZoneMedia);
                     zones[zoneId].updatePlaylist(data.zones[zoneId]);
                 }
             }
@@ -487,11 +761,16 @@ function showIdentityOverlay(screenName) {
 // 6. EXPOSE PREVIEW CONTROLS (For Layout Designer)
 // ==========================================
 window.setPreviewVolume = (vol) => {
+    const forceMuteZoneMedia = serverForceMuteZoneMedia || (backgroundMusicController ? backgroundMusicController.isActive() : false);
+    if (backgroundMusicController) {
+        backgroundMusicController.setMasterVolume(vol);
+    }
     // Iterate over all active zones and force volume update
     Object.keys(zones).forEach(key => {
         if(zones[key]) {
             // Apply volume as global override (since this is preview mode)
-            zones[key].applyVolume(null, vol, true);
+            zones[key].applyVolume(null, vol, true, forceMuteZoneMedia);
         }
     });
 };
+
