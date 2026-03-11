@@ -45,6 +45,8 @@ class Config:
     STRICT_CSP_REPORT_ONLY = os.environ.get('STRICT_CSP_REPORT_ONLY', '0') == '1'
     # Optional: absolute report endpoint URL.
     CSP_REPORT_URI = os.environ.get('CSP_REPORT_URI', '').strip()
+    # Allow direct web-hosted videos/embeds from any source (less strict).
+    ALLOW_ALL_WEB_VIDEO_SOURCES = os.environ.get('ALLOW_ALL_WEB_VIDEO_SOURCES', '1') == '1'
 
     # Login CAPTCHA (Google reCAPTCHA v2)
     RECAPTCHA_SITE_KEY = os.environ.get('RECAPTCHA_SITE_KEY', '')

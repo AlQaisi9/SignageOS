@@ -165,6 +165,10 @@ def create_app():
                 "wss:",
                 "ws:",
             ]
+            if app.config.get('ALLOW_ALL_WEB_VIDEO_SOURCES', False):
+                # Open mode for direct web videos/embeds from arbitrary sites.
+                frame_src.extend(["https:", "http:"])
+                connect_src.extend(["https:", "http:"])
             r2_origin = Config.r2_origin()
             if r2_origin:
                 connect_src.append(r2_origin)
@@ -179,7 +183,7 @@ def create_app():
                 "style-src": style_src,
                 "img-src": ["'self'", "data:", "blob:", "https:"],
                 "font-src": ["'self'", "data:", "https://cdn.jsdelivr.net", "https://cdnjs.cloudflare.com"],
-                "media-src": ["'self'", "blob:", "https:"],
+                "media-src": ["'self'", "blob:", "https:", "http:"],
                 "connect-src": connect_src,
                 "frame-src": frame_src,
                 "worker-src": ["'self'", "blob:"],
