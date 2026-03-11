@@ -5,78 +5,108 @@ from urllib.parse import urlparse
 # Load the .env file
 load_dotenv()
 
+def _env_str(key, default=''):
+    value = os.environ.get(key)
+    if value is None:
+        return default
+    return value.strip()
+
+
+def _env_bool(key, default=False):
+    value = os.environ.get(key)
+    if value is None:
+        return default
+    return value.strip().lower() in {'1', 'true', 'yes', 'on'}
+
+
+def _env_int(key, default=0):
+    value = os.environ.get(key)
+    if value is None or not str(value).strip():
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_csv(key, default=None):
+    value = _env_str(key, '')
+    if not value:
+        return list(default or [])
+    return [item.strip() for item in value.split(',') if item.strip()]
+
+
+def _env_set(key, default=None):
+    return {item.lower() for item in _env_csv(key, default or [])}
+
+
 class Config:
-    SECRET_KEY = os.environ.get('SECRET_KEY') or 'HAMMOUDI_ENTERPRISE_KEY_2026'
     BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-    ENV = os.environ.get('FLASK_ENV', 'production')
-    
-    # Database Config
-    SQLALCHEMY_DATABASE_URI = os.environ.get('DATABASE_URL') or \
-        'sqlite:///' + os.path.join(BASE_DIR, 'signage.db')
-    
-    SQLALCHEMY_TRACK_MODIFICATIONS = False
-    PREFERRED_URL_SCHEME = os.environ.get('PREFERRED_URL_SCHEME', 'https' if ENV == 'production' else 'http')
+    ENV = _env_str('FLASK_ENV', 'production')
+
+    # Core / DB
+    SECRET_KEY = _env_str('SECRET_KEY', 'dev-only-change-me')
+    SQLALCHEMY_DATABASE_URI = _env_str('DATABASE_URL', 'sqlite:///' + os.path.join(BASE_DIR, 'signage.db'))
+    SQLALCHEMY_TRACK_MODIFICATIONS = _env_bool('SQLALCHEMY_TRACK_MODIFICATIONS', False)
+    PREFERRED_URL_SCHEME = _env_str('PREFERRED_URL_SCHEME', 'https' if ENV == 'production' else 'http')
 
     # Session hardening
-    SESSION_COOKIE_HTTPONLY = True
-    SESSION_COOKIE_SAMESITE = os.environ.get('SESSION_COOKIE_SAMESITE', 'Lax')
-    SESSION_COOKIE_SECURE = os.environ.get('SESSION_COOKIE_SECURE', '1' if ENV == 'production' else '0') == '1'
-    REMEMBER_COOKIE_HTTPONLY = True
-    REMEMBER_COOKIE_SAMESITE = os.environ.get('REMEMBER_COOKIE_SAMESITE', 'Lax')
-    REMEMBER_COOKIE_SECURE = os.environ.get('REMEMBER_COOKIE_SECURE', '1' if ENV == 'production' else '0') == '1'
+    SESSION_COOKIE_HTTPONLY = _env_bool('SESSION_COOKIE_HTTPONLY', True)
+    SESSION_COOKIE_SAMESITE = _env_str('SESSION_COOKIE_SAMESITE', 'Lax')
+    SESSION_COOKIE_SECURE = _env_bool('SESSION_COOKIE_SECURE', ENV == 'production')
+    REMEMBER_COOKIE_HTTPONLY = _env_bool('REMEMBER_COOKIE_HTTPONLY', True)
+    REMEMBER_COOKIE_SAMESITE = _env_str('REMEMBER_COOKIE_SAMESITE', 'Lax')
+    REMEMBER_COOKIE_SECURE = _env_bool('REMEMBER_COOKIE_SECURE', ENV == 'production')
 
-    # Trust reverse-proxy headers in production (Render) for accurate scheme/IP.
-    TRUST_PROXY_HEADERS = os.environ.get('TRUST_PROXY_HEADERS', '1' if ENV == 'production' else '0') == '1'
-    PROXY_FIX_X_FOR = int(os.environ.get('PROXY_FIX_X_FOR', '1' if TRUST_PROXY_HEADERS else '0'))
-    PROXY_FIX_X_PROTO = int(os.environ.get('PROXY_FIX_X_PROTO', '1' if TRUST_PROXY_HEADERS else '0'))
-    PROXY_FIX_X_HOST = int(os.environ.get('PROXY_FIX_X_HOST', '1' if TRUST_PROXY_HEADERS else '0'))
-    PROXY_FIX_X_PORT = int(os.environ.get('PROXY_FIX_X_PORT', '1' if TRUST_PROXY_HEADERS else '0'))
-    PROXY_FIX_X_PREFIX = int(os.environ.get('PROXY_FIX_X_PREFIX', '0'))
+    # Reverse proxy headers
+    TRUST_PROXY_HEADERS = _env_bool('TRUST_PROXY_HEADERS', ENV == 'production')
+    PROXY_FIX_X_FOR = _env_int('PROXY_FIX_X_FOR', 1 if TRUST_PROXY_HEADERS else 0)
+    PROXY_FIX_X_PROTO = _env_int('PROXY_FIX_X_PROTO', 1 if TRUST_PROXY_HEADERS else 0)
+    PROXY_FIX_X_HOST = _env_int('PROXY_FIX_X_HOST', 1 if TRUST_PROXY_HEADERS else 0)
+    PROXY_FIX_X_PORT = _env_int('PROXY_FIX_X_PORT', 1 if TRUST_PROXY_HEADERS else 0)
+    PROXY_FIX_X_PREFIX = _env_int('PROXY_FIX_X_PREFIX', 0)
 
-    # Response security headers.
-    SECURITY_HEADERS_ENABLED = os.environ.get('SECURITY_HEADERS_ENABLED', '1' if ENV == 'production' else '0') == '1'
-    REFERRER_POLICY = os.environ.get('REFERRER_POLICY', 'strict-origin-when-cross-origin')
-    HSTS_SECONDS = int(os.environ.get('HSTS_SECONDS', '31536000' if ENV == 'production' else '0'))
+    # Security headers
+    SECURITY_HEADERS_ENABLED = _env_bool('SECURITY_HEADERS_ENABLED', ENV == 'production')
+    REFERRER_POLICY = _env_str('REFERRER_POLICY', 'strict-origin-when-cross-origin')
+    HSTS_SECONDS = _env_int('HSTS_SECONDS', 31536000 if ENV == 'production' else 0)
 
-    # CSP hardening
-    STRICT_CSP_ENABLED = os.environ.get('STRICT_CSP_ENABLED', '1' if ENV == 'production' else '0') == '1'
-    # Keep this disabled only during migration off inline event attributes.
-    STRICT_CSP_ALLOW_ATTR_INLINE = os.environ.get('STRICT_CSP_ALLOW_ATTR_INLINE', '0') == '1'
-    STRICT_CSP_REPORT_ONLY = os.environ.get('STRICT_CSP_REPORT_ONLY', '0') == '1'
-    # Optional: absolute report endpoint URL.
-    CSP_REPORT_URI = os.environ.get('CSP_REPORT_URI', '').strip()
-    # Allow direct web-hosted videos/embeds from any source (less strict).
-    ALLOW_ALL_WEB_VIDEO_SOURCES = os.environ.get('ALLOW_ALL_WEB_VIDEO_SOURCES', '1') == '1'
+    # CSP
+    STRICT_CSP_ENABLED = _env_bool('STRICT_CSP_ENABLED', ENV == 'production')
+    STRICT_CSP_ALLOW_ATTR_INLINE = _env_bool('STRICT_CSP_ALLOW_ATTR_INLINE', False)
+    STRICT_CSP_REPORT_ONLY = _env_bool('STRICT_CSP_REPORT_ONLY', False)
+    CSP_REPORT_URI = _env_str('CSP_REPORT_URI', '')
+    ALLOW_ALL_WEB_VIDEO_SOURCES = _env_bool('ALLOW_ALL_WEB_VIDEO_SOURCES', True)
 
     # Login CAPTCHA (Google reCAPTCHA v2)
-    RECAPTCHA_SITE_KEY = os.environ.get('RECAPTCHA_SITE_KEY', '')
-    RECAPTCHA_SECRET_KEY = os.environ.get('RECAPTCHA_SECRET_KEY', '')
-    RECAPTCHA_ENABLED = os.environ.get(
+    RECAPTCHA_SITE_KEY = _env_str('RECAPTCHA_SITE_KEY', '')
+    RECAPTCHA_SECRET_KEY = _env_str('RECAPTCHA_SECRET_KEY', '')
+    RECAPTCHA_ENABLED = _env_bool(
         'RECAPTCHA_ENABLED',
-        '1' if RECAPTCHA_SITE_KEY and RECAPTCHA_SECRET_KEY else '0'
-    ) == '1'
-    
+        bool(RECAPTCHA_SITE_KEY and RECAPTCHA_SECRET_KEY)
+    )
+
     # Uploads
-    UPLOAD_FOLDER = os.path.join(BASE_DIR, 'app', 'static', 'uploads')
-    MAX_CONTENT_LENGTH = 500 * 1024 * 1024 
-    ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif',
-                          'mp4', 'mov', 'webm', 'mp3', 'wav', 'pdf',
-                          'ttf', 'otf', 'woff', 'woff2', 'x-font-ttf', 'x-font-opentype'}
+    UPLOAD_FOLDER = _env_str('UPLOAD_FOLDER', os.path.join(BASE_DIR, 'app', 'static', 'uploads'))
+    MAX_CONTENT_LENGTH = _env_int('MAX_CONTENT_LENGTH', 500 * 1024 * 1024)
+    ALLOWED_EXTENSIONS = _env_set('ALLOWED_EXTENSIONS', [
+        'png', 'jpg', 'jpeg', 'gif',
+        'mp4', 'mov', 'webm', 'mp3', 'wav', 'pdf',
+        'ttf', 'otf', 'woff', 'woff2', 'x-font-ttf', 'x-font-opentype'
+    ])
 
-    # --- CLOUDFLARE R2 CONFIGURATION ---
-    # Using .get() with a fallback empty string "" prevents 'NoneType' errors
-    R2_ACCOUNT_ID = os.environ.get('R2_ACCOUNT_ID', "")
-    R2_BUCKET_NAME = os.environ.get('R2_BUCKET_NAME', "")
-    R2_ACCESS_KEY = os.environ.get('R2_ACCESS_KEY', "")
-    R2_SECRET_KEY = os.environ.get('R2_SECRET_KEY', "")
-    R2_ENDPOINT = os.environ.get('R2_ENDPOINT', "")
-    R2_PUBLIC_DOMAIN = os.environ.get('R2_PUBLIC_DOMAIN', "")
+    # Cloudflare R2
+    R2_ACCOUNT_ID = _env_str('R2_ACCOUNT_ID', '')
+    R2_BUCKET_NAME = _env_str('R2_BUCKET_NAME', '')
+    R2_ACCESS_KEY = _env_str('R2_ACCESS_KEY', '')
+    R2_SECRET_KEY = _env_str('R2_SECRET_KEY', '')
+    R2_ENDPOINT = _env_str('R2_ENDPOINT', '')
+    R2_PUBLIC_DOMAIN = _env_str('R2_PUBLIC_DOMAIN', '')
 
-    # Comma-separated origins. Empty means same-origin only.
-    _socketio_origins_raw = os.environ.get('SOCKETIO_CORS_ALLOWED_ORIGINS', '').strip()
-    SOCKETIO_CORS_ALLOWED_ORIGINS = [o.strip() for o in _socketio_origins_raw.split(',') if o.strip()] if _socketio_origins_raw else []
-    SOCKETIO_PING_INTERVAL = int(os.environ.get('SOCKETIO_PING_INTERVAL', '5'))
-    SOCKETIO_PING_TIMEOUT = int(os.environ.get('SOCKETIO_PING_TIMEOUT', '10'))
+    # Socket.IO
+    SOCKETIO_CORS_ALLOWED_ORIGINS = _env_csv('SOCKETIO_CORS_ALLOWED_ORIGINS', [])
+    SOCKETIO_PING_INTERVAL = _env_int('SOCKETIO_PING_INTERVAL', 5)
+    SOCKETIO_PING_TIMEOUT = _env_int('SOCKETIO_PING_TIMEOUT', 10)
 
     @staticmethod
     def r2_origin():
