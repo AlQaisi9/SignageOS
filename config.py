@@ -2,8 +2,10 @@ import os
 from dotenv import load_dotenv
 from urllib.parse import urlparse
 
-# Load the .env file and let local .env values win in development sessions.
-load_dotenv(override=True)
+# In production, never let .env override platform env vars (Render/Supabase/etc).
+# In local dev, .env can override shell vars for convenience.
+_runtime_env = (os.environ.get('FLASK_ENV') or os.environ.get('ENV') or '').strip().lower()
+load_dotenv(override=(_runtime_env != 'production'))
 
 def _env_str(key, default=''):
     value = os.environ.get(key)
