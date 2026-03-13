@@ -2,9 +2,11 @@
 
 import socket
 import logging
-from app import create_app, socketio
 from dotenv import load_dotenv
-load_dotenv()
+
+load_dotenv(override=True)
+
+from app import create_app, socketio
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)

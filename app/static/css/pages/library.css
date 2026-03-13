@@ -1,0 +1,28 @@
+@media (max-width: 768px) {
+    .search-form {
+        width: 100% !important;
+    }
+
+    .breadcrumb-container {
+        width: 100%;
+    }
+
+    .mobile-stack {
+        flex-direction: column !important;
+        align-items: stretch !important;
+    }
+
+    .mobile-full-width {
+        width: 100% !important;
+    }
+
+    .mobile-btn-fill {
+        flex: 1 1 auto;
+    }
+}
+
+.library-scroll-area {
+    max-height: 62vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+}

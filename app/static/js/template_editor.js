@@ -37,7 +37,57 @@ let isDraggingMask = false; // Tracks true mouse delta for masked items
 let layerSearchTerm = '';
 let validationIssuesCache = [];
 let pendingSaveAction = null;
+let mobileTextToolbarFadeTimer = null;
+let mobileTextToolbarDrag = null;
+let mobileTextToolbarPosition = { x: null, y: null };
+let mobileQrToolbarFadeTimer = null;
+let mobileQrToolbarDrag = null;
+let mobileQrToolbarPosition = { x: null, y: null };
 const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+const templateEditorConfigEl = document.getElementById('templateEditorConfig');
+const TEMPLATE_ID = Number(templateEditorConfigEl?.dataset?.templateId || 0);
+let TEMPLATE_WIDTH = Number(templateEditorConfigEl?.dataset?.templateWidth || 1920);
+let TEMPLATE_HEIGHT = Number(templateEditorConfigEl?.dataset?.templateHeight || 1080);
+let INITIAL_DATA = null;
+try {
+    const encoded = templateEditorConfigEl?.dataset?.initialData || 'null';
+    INITIAL_DATA = JSON.parse(encoded);
+} catch (_error) {
+    INITIAL_DATA = null;
+}
+const isEmbeddedTemplateEditor = document.body?.dataset?.embeddedEditor === '1' || window.location.search.includes('embedded=1');
+
+function notifyTemplateEditorParent(type, payload = {}) {
+    if (window.parent === window) return;
+    try {
+        window.parent.postMessage({
+            source: 'template-editor',
+            type,
+            payload
+        }, window.location.origin);
+    } catch (error) {
+        console.error('Template editor parent notification failed:', error);
+    }
+}
+
+function setEmbeddedEditorBanner(message = '', tone = 'danger') {
+    const banner = document.getElementById('templateEditorBanner');
+    if (!banner) return;
+    if (!message) {
+        banner.className = 'alert alert-danger rounded-0 border-0 mb-0 d-none';
+        banner.textContent = '';
+        return;
+    }
+    banner.className = `alert alert-${tone} rounded-0 border-0 mb-0`;
+    banner.textContent = message;
+}
+
+function syncEmbeddedDirtyState() {
+    notifyTemplateEditorParent('dirty-state', {
+        dirty: hasUnsavedChanges,
+        templateId: typeof TEMPLATE_ID !== 'undefined' ? TEMPLATE_ID : null
+    });
+}
 
 function escapeHtml(value) {
     return String(value || '')
@@ -69,15 +119,28 @@ document.addEventListener("DOMContentLoaded", () => {
     setupPanning();
     setupModalUploadDropZone();
     syncCanvasSettingsInputs();
+    bindEditorControls();
+    initMobileTextToolbar();
+    initMobileQrToolbar();
 
     document.getElementById('canvasSettingsModal')?.addEventListener('show.bs.modal', syncCanvasSettingsInputs);
+    document.getElementById('btnCloseEmbeddedEditor')?.addEventListener('click', () => {
+        notifyTemplateEditorParent('close-request', {
+            dirty: hasUnsavedChanges,
+            templateId: typeof TEMPLATE_ID !== 'undefined' ? TEMPLATE_ID : null
+        });
+    });
     document.getElementById('canvasSettingsForm')?.addEventListener('submit', (e) => {
         e.preventDefault();
         const nameInput = document.getElementById('templateNameInput');
         const nameDisplay = document.getElementById('templateNameDisplay');
         const nextName = (nameInput?.value || '').trim();
         if (!nextName) {
-            alert('Template name is required.');
+            if (isEmbeddedTemplateEditor) {
+                setEmbeddedEditorBanner('Template name is required.', 'warning');
+            } else {
+                alert('Template name is required.');
+            }
             nameInput?.focus();
             return;
         }
@@ -90,6 +153,7 @@ document.addEventListener("DOMContentLoaded", () => {
             nameDisplay.textContent = nextName;
             nameDisplay.title = nextName;
         }
+        setEmbeddedEditorBanner('');
         markUnsaved();
         const modal = bootstrap.Modal.getInstance(document.getElementById('canvasSettingsModal'));
         if (modal) modal.hide();
@@ -102,10 +166,20 @@ document.addEventListener("DOMContentLoaded", () => {
             e.returnValue = "You have unsaved changes! Are you sure you want to leave?";
         }
     });
+    window.addEventListener('resize', () => {
+        positionMobileTextToolbar(true);
+        syncMobileTextToolbar();
+        positionMobileQrToolbar(true);
+        syncMobileQrToolbar();
+        syncMobileLayerToolbar();
+    });
+    syncEmbeddedDirtyState();
 });
 
 function markUnsaved() {
     hasUnsavedChanges = true;
+    setEmbeddedEditorBanner('');
+    syncEmbeddedDirtyState();
 }
 
 function syncCanvasSettingsInputs() {
@@ -136,6 +210,25 @@ function applyCanvasResize(newWidth, newHeight) {
     markUnsaved();
     return true;
 }
+
+window.templateEditorBridge = {
+    hasUnsavedChanges: () => hasUnsavedChanges,
+    requestDiscardClose: () => !hasUnsavedChanges || window.confirm('You have unsaved changes. Discard them and close the editor?'),
+    requestSave: () => requestTemplateSave(),
+    openSettings: () => {
+        const modalEl = document.getElementById('canvasSettingsModal');
+        if (!modalEl || !window.bootstrap) return;
+        const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+        syncCanvasSettingsInputs();
+        modal.show();
+    },
+    getTemplateMeta: () => ({
+        id: typeof TEMPLATE_ID !== 'undefined' ? TEMPLATE_ID : null,
+        name: (document.getElementById('templateNameInput')?.value || document.getElementById('templateNameDisplay')?.textContent || '').trim(),
+        width: Math.round(TEMPLATE_WIDTH),
+        height: Math.round(TEMPLATE_HEIGHT)
+    })
+};
 
 function applyVectorDefaultsAll() {
     if (!canvas) return;
@@ -293,7 +386,10 @@ function initCanvas() {
         });
         
         canvas.on('object:added', (e) => { 
-            if (!e.target.isTempLine && !e.target.isVectorHandle) { saveHistory(); renderLayersPanel(); }
+            if (!e.target || e.target.isTempLine || e.target.isVectorHandle) return;
+            canvas.requestRenderAll();
+            saveHistory();
+            renderLayersPanel();
         });
         
         canvas.on('object:removed', (e) => { 
@@ -349,6 +445,7 @@ function renderLayersPanel() {
             if (objects.length === 0) list.innerHTML = '<li class="list-group-item text-center text-muted small py-3">No layers yet</li>';
             if (objects.length > 0 && list.children.length === 0) list.innerHTML = '<li class="list-group-item text-center text-muted small py-3">No matching layers</li>';
         });
+        syncMobileLayerToolbar();
     } catch (error) {}
 }
 
@@ -856,7 +953,9 @@ async function loadCustomFonts() {
         if (!res.ok) return;
         const data = await res.json();
         
-        document.querySelectorAll('#customFontGroup').forEach(grp => grp.innerHTML = '');
+        document.querySelectorAll('#customFontGroup, #mobileTextFontCustomGroup').forEach((grp) => {
+            grp.innerHTML = '';
+        });
         
         data.fonts.forEach(f => {
             const rawName = f.name.split('.')[0];
@@ -869,12 +968,13 @@ async function loadCustomFonts() {
                 document.head.appendChild(newStyle);
             }
             
-            document.querySelectorAll('#customFontGroup').forEach(grp => {
+            document.querySelectorAll('#customFontGroup, #mobileTextFontCustomGroup').forEach((grp) => {
                 const opt = document.createElement('option');
                 opt.value = fontName; opt.innerText = rawName;
                 grp.appendChild(opt);
             });
         });
+        syncTextControls();
     } catch(e) {}
 }
 
@@ -897,23 +997,353 @@ async function handleFontUpload(input) {
     } catch(e) {}
 }
 
+function isTextObject(obj) {
+    return !!obj && (obj.type === 'i-text' || obj.type === 'text' || obj.type === 'textbox');
+}
+
+function isQrObject(obj) {
+    return !!obj && obj.qrData !== undefined;
+}
+
+function getActiveDesignObject() {
+    const active = canvas?.getActiveObject?.();
+    if (!active || active.isVectorHandle || active.type === 'activeSelection') return null;
+    return active;
+}
+
+function getDesignLayerObjects() {
+    return canvas ? canvas.getObjects().filter((obj) => !obj.isTempLine && !obj.isVectorHandle) : [];
+}
+
+function getActiveLayerIndex() {
+    const active = getActiveDesignObject();
+    if (!active) return -1;
+    return getDesignLayerObjects().indexOf(active);
+}
+
+function setTextAlign(value) {
+    updateStyle('textAlign', value);
+}
+
+function setTextDirection(value) {
+    updateStyle('direction', value);
+}
+
+function syncTextControls(obj = getActiveDesignObject()) {
+    const active = isTextObject(obj) ? obj : null;
+    const textAlign = active?.textAlign || 'left';
+    const textDirection = active?.direction || 'ltr';
+    const isBold = active?.fontWeight === 'bold';
+    const isItalic = active?.fontStyle === 'italic';
+    const isUnderline = !!active?.underline;
+    const fontFamily = active?.fontFamily || 'Arial';
+
+    document.querySelectorAll('#propFontFamily, #mobileTextFontFamily').forEach((select) => {
+        const hasValue = Array.from(select.options || []).some((option) => option.value === fontFamily);
+        select.value = hasValue ? fontFamily : 'Arial';
+    });
+
+    document.querySelectorAll('[data-text-style-control="bold"]').forEach((button) => {
+        button.classList.toggle('active', !!active && isBold);
+    });
+    document.querySelectorAll('[data-text-style-control="italic"]').forEach((button) => {
+        button.classList.toggle('active', !!active && isItalic);
+    });
+    document.querySelectorAll('[data-text-style-control="underline"]').forEach((button) => {
+        button.classList.toggle('active', !!active && isUnderline);
+    });
+    document.querySelectorAll('[data-text-align-control]').forEach((button) => {
+        button.classList.toggle('active', !!active && button.dataset.textAlignControl === textAlign);
+    });
+    document.querySelectorAll('[data-text-direction-control]').forEach((button) => {
+        button.classList.toggle('active', !!active && button.dataset.textDirectionControl === textDirection);
+    });
+}
+
+function activateMobileTextToolbar() {
+    const toolbar = document.getElementById('mobileTextToolbar');
+    if (!toolbar) return;
+    toolbar.classList.remove('is-idle');
+    if (mobileTextToolbarFadeTimer) window.clearTimeout(mobileTextToolbarFadeTimer);
+    mobileTextToolbarFadeTimer = window.setTimeout(() => {
+        toolbar.classList.add('is-idle');
+    }, 1800);
+}
+
+function clampMobileTextToolbarPosition(nextX, nextY) {
+    const toolbar = document.getElementById('mobileTextToolbar');
+    const workspace = document.getElementById('templateEditorWorkspace');
+    if (!toolbar || !workspace) return { x: 12, y: 12 };
+
+    const maxX = Math.max(12, workspace.clientWidth - toolbar.offsetWidth - 12);
+    const maxY = Math.max(12, workspace.clientHeight - toolbar.offsetHeight - 12);
+    return {
+        x: Math.min(Math.max(12, nextX), maxX),
+        y: Math.min(Math.max(12, nextY), maxY)
+    };
+}
+
+function getDefaultBottomToolbarPosition(toolbar) {
+    const workspace = document.getElementById('templateEditorWorkspace');
+    if (!toolbar || !workspace) return { x: 12, y: 12 };
+
+    const centeredX = Math.max(12, Math.round((workspace.clientWidth - toolbar.offsetWidth) / 2));
+    const bottomY = Math.max(12, workspace.clientHeight - toolbar.offsetHeight - 126);
+    return clampMobileTextToolbarPosition(centeredX, bottomY);
+}
+
+function positionMobileTextToolbar(forceClamp = false) {
+    const toolbar = document.getElementById('mobileTextToolbar');
+    const workspace = document.getElementById('templateEditorWorkspace');
+    if (!toolbar || !workspace || toolbar.classList.contains('d-none')) return;
+
+    if (mobileTextToolbarPosition.x === null || mobileTextToolbarPosition.y === null) {
+        mobileTextToolbarPosition = getDefaultBottomToolbarPosition(toolbar);
+    }
+
+    if (forceClamp) {
+        mobileTextToolbarPosition = clampMobileTextToolbarPosition(mobileTextToolbarPosition.x, mobileTextToolbarPosition.y);
+    }
+
+    toolbar.style.left = `${mobileTextToolbarPosition.x}px`;
+    toolbar.style.top = `${mobileTextToolbarPosition.y}px`;
+}
+
+function syncMobileTextToolbar(obj = getActiveDesignObject()) {
+    const toolbar = document.getElementById('mobileTextToolbar');
+    if (!toolbar) return;
+
+    const showToolbar = window.innerWidth <= 768 && isTextObject(obj);
+    toolbar.classList.toggle('d-none', !showToolbar);
+    toolbar.setAttribute('aria-hidden', showToolbar ? 'false' : 'true');
+
+    if (showToolbar) {
+        requestAnimationFrame(() => {
+            positionMobileTextToolbar(true);
+            activateMobileTextToolbar();
+        });
+    }
+}
+
+function activateMobileQrToolbar() {
+    const toolbar = document.getElementById('mobileQrToolbar');
+    if (!toolbar) return;
+    toolbar.classList.remove('is-idle');
+    if (mobileQrToolbarFadeTimer) window.clearTimeout(mobileQrToolbarFadeTimer);
+    mobileQrToolbarFadeTimer = window.setTimeout(() => {
+        toolbar.classList.add('is-idle');
+    }, 1800);
+}
+
+function clampMobileQrToolbarPosition(nextX, nextY) {
+    const toolbar = document.getElementById('mobileQrToolbar');
+    const workspace = document.getElementById('templateEditorWorkspace');
+    if (!toolbar || !workspace) return { x: 12, y: 12 };
+
+    const maxX = Math.max(12, workspace.clientWidth - toolbar.offsetWidth - 12);
+    const maxY = Math.max(12, workspace.clientHeight - toolbar.offsetHeight - 12);
+    return {
+        x: Math.min(Math.max(12, nextX), maxX),
+        y: Math.min(Math.max(12, nextY), maxY)
+    };
+}
+
+function positionMobileQrToolbar(forceClamp = false) {
+    const toolbar = document.getElementById('mobileQrToolbar');
+    const workspace = document.getElementById('templateEditorWorkspace');
+    if (!toolbar || !workspace || toolbar.classList.contains('d-none')) return;
+
+    if (mobileQrToolbarPosition.x === null || mobileQrToolbarPosition.y === null) {
+        const defaultPosition = getDefaultBottomToolbarPosition(toolbar);
+        mobileQrToolbarPosition = clampMobileQrToolbarPosition(defaultPosition.x, defaultPosition.y);
+    }
+
+    if (forceClamp) {
+        mobileQrToolbarPosition = clampMobileQrToolbarPosition(mobileQrToolbarPosition.x, mobileQrToolbarPosition.y);
+    }
+
+    toolbar.style.left = `${mobileQrToolbarPosition.x}px`;
+    toolbar.style.top = `${mobileQrToolbarPosition.y}px`;
+}
+
+function syncMobileQrToolbar(obj = getActiveDesignObject()) {
+    const toolbar = document.getElementById('mobileQrToolbar');
+    const input = document.getElementById('mobileQrContentInput');
+    if (!toolbar) return;
+
+    const showToolbar = window.innerWidth <= 768 && isQrObject(obj);
+    toolbar.classList.toggle('d-none', !showToolbar);
+    toolbar.setAttribute('aria-hidden', showToolbar ? 'false' : 'true');
+
+    if (input) input.value = showToolbar ? (obj.qrData || '') : '';
+
+    if (showToolbar) {
+        requestAnimationFrame(() => {
+            positionMobileQrToolbar(true);
+            activateMobileQrToolbar();
+        });
+    }
+}
+
+function syncMobileLayerToolbar() {
+    const toolbar = document.getElementById('mobileLayerToolbar');
+    if (!toolbar) return;
+
+    const active = getActiveDesignObject();
+    const showToolbar = window.innerWidth <= 768 && !!active;
+    toolbar.classList.toggle('d-none', !showToolbar);
+    toolbar.setAttribute('aria-hidden', showToolbar ? 'false' : 'true');
+    if (!showToolbar) return;
+
+    const visibilityButton = document.getElementById('btnMobileLayerVisibility');
+    const lockButton = document.getElementById('btnMobileLayerLock');
+    if (visibilityButton) {
+        visibilityButton.classList.toggle('active', active.visible !== false);
+        visibilityButton.innerHTML = `<i class="fas ${active.visible === false ? 'fa-eye-slash' : 'fa-eye'}"></i>`;
+        visibilityButton.title = active.visible === false ? 'Show layer' : 'Hide layer';
+    }
+    if (lockButton) {
+        const locked = active.selectable === false;
+        lockButton.classList.toggle('active', locked);
+        lockButton.innerHTML = `<i class="fas ${locked ? 'fa-lock' : 'fa-lock-open'}"></i>`;
+        lockButton.title = locked ? 'Unlock layer' : 'Lock layer';
+    }
+}
+
+function deleteActiveLayer() {
+    const idx = getActiveLayerIndex();
+    if (idx >= 0) deleteLayerByIndex(idx);
+}
+
+function toggleActiveLayerLock() {
+    const idx = getActiveLayerIndex();
+    if (idx >= 0) toggleLayerLock(idx);
+}
+
+function toggleActiveLayerVisibility() {
+    const idx = getActiveLayerIndex();
+    if (idx >= 0) toggleLayerVisibility(idx);
+}
+
+function moveActiveLayerStack(dir) {
+    const idx = getActiveLayerIndex();
+    if (idx >= 0) moveLayerStack(idx, dir);
+}
+
+function initMobileTextToolbar() {
+    const toolbar = document.getElementById('mobileTextToolbar');
+    const handle = document.getElementById('mobileTextToolbarHandle');
+    if (!toolbar || !handle || toolbar.dataset.initialized === '1') return;
+    toolbar.dataset.initialized = '1';
+
+    ['pointerdown', 'pointermove', 'pointerenter', 'touchstart'].forEach((eventName) => {
+        toolbar.addEventListener(eventName, activateMobileTextToolbar, { passive: true });
+    });
+
+    handle.addEventListener('pointerdown', (event) => {
+        if (event.target.closest('button, select, option, input')) return;
+        const toolbarRect = toolbar.getBoundingClientRect();
+        const workspaceRect = document.getElementById('templateEditorWorkspace')?.getBoundingClientRect();
+        if (!workspaceRect) return;
+        mobileTextToolbarDrag = {
+            offsetX: event.clientX - toolbarRect.left,
+            offsetY: event.clientY - toolbarRect.top
+        };
+        toolbar.classList.remove('is-idle');
+        toolbar.setPointerCapture?.(event.pointerId);
+        event.preventDefault();
+    });
+
+    window.addEventListener('pointermove', (event) => {
+        if (!mobileTextToolbarDrag) return;
+        const workspaceRect = document.getElementById('templateEditorWorkspace')?.getBoundingClientRect();
+        if (!workspaceRect) return;
+        const nextPosition = clampMobileTextToolbarPosition(
+            event.clientX - workspaceRect.left - mobileTextToolbarDrag.offsetX,
+            event.clientY - workspaceRect.top - mobileTextToolbarDrag.offsetY
+        );
+        mobileTextToolbarPosition = nextPosition;
+        toolbar.style.left = `${nextPosition.x}px`;
+        toolbar.style.top = `${nextPosition.y}px`;
+    });
+
+    window.addEventListener('pointerup', () => {
+        if (!mobileTextToolbarDrag) return;
+        mobileTextToolbarDrag = null;
+        activateMobileTextToolbar();
+    });
+}
+
+function initMobileQrToolbar() {
+    const toolbar = document.getElementById('mobileQrToolbar');
+    const handle = document.getElementById('mobileQrToolbarHandle');
+    if (!toolbar || !handle || toolbar.dataset.initialized === '1') return;
+    toolbar.dataset.initialized = '1';
+
+    ['pointerdown', 'pointermove', 'pointerenter', 'touchstart'].forEach((eventName) => {
+        toolbar.addEventListener(eventName, activateMobileQrToolbar, { passive: true });
+    });
+
+    handle.addEventListener('pointerdown', (event) => {
+        if (event.target.closest('button, select, option, input, textarea')) return;
+        const toolbarRect = toolbar.getBoundingClientRect();
+        const workspaceRect = document.getElementById('templateEditorWorkspace')?.getBoundingClientRect();
+        if (!workspaceRect) return;
+        mobileQrToolbarDrag = {
+            offsetX: event.clientX - toolbarRect.left,
+            offsetY: event.clientY - toolbarRect.top
+        };
+        toolbar.classList.remove('is-idle');
+        toolbar.setPointerCapture?.(event.pointerId);
+        event.preventDefault();
+    });
+
+    window.addEventListener('pointermove', (event) => {
+        if (!mobileQrToolbarDrag) return;
+        const workspaceRect = document.getElementById('templateEditorWorkspace')?.getBoundingClientRect();
+        if (!workspaceRect) return;
+        const nextPosition = clampMobileQrToolbarPosition(
+            event.clientX - workspaceRect.left - mobileQrToolbarDrag.offsetX,
+            event.clientY - workspaceRect.top - mobileQrToolbarDrag.offsetY
+        );
+        mobileQrToolbarPosition = nextPosition;
+        toolbar.style.left = `${nextPosition.x}px`;
+        toolbar.style.top = `${nextPosition.y}px`;
+    });
+
+    window.addEventListener('pointerup', () => {
+        if (!mobileQrToolbarDrag) return;
+        mobileQrToolbarDrag = null;
+        activateMobileQrToolbar();
+    });
+}
+
 function toggleTextWeight() {
-    const obj = canvas.getActiveObject();
-    if (!obj || !(obj.type === 'i-text' || obj.type === 'text')) return;
+    const obj = getActiveDesignObject();
+    if (!isTextObject(obj)) return;
     const isBold = obj.fontWeight === 'bold';
     obj.set('fontWeight', isBold ? 'normal' : 'bold');
-    
-    document.querySelectorAll('#btnBold').forEach(b => b.classList.toggle('active', !isBold));
+    syncTextControls(obj);
+    syncMobileTextToolbar(obj);
     canvas.requestRenderAll(); saveHistory();
 }
 
 function toggleTextStyle() {
-    const obj = canvas.getActiveObject();
-    if (!obj || !(obj.type === 'i-text' || obj.type === 'text')) return;
+    const obj = getActiveDesignObject();
+    if (!isTextObject(obj)) return;
     const isItalic = obj.fontStyle === 'italic';
     obj.set('fontStyle', isItalic ? 'normal' : 'italic');
-    
-    document.querySelectorAll('#btnItalic').forEach(b => b.classList.toggle('active', !isItalic));
+    syncTextControls(obj);
+    syncMobileTextToolbar(obj);
+    canvas.requestRenderAll(); saveHistory();
+}
+
+function toggleTextUnderline() {
+    const obj = getActiveDesignObject();
+    if (!isTextObject(obj)) return;
+    obj.set('underline', !obj.underline);
+    syncTextControls(obj);
+    syncMobileTextToolbar(obj);
     canvas.requestRenderAll(); saveHistory();
 }
 
@@ -923,10 +1353,14 @@ function toggleTextStyle() {
 
 function updateStyle(property, value) {
     try {
-        const obj = canvas.getActiveObject();
+        const obj = getActiveDesignObject() || canvas.getActiveObject();
         if (!obj) return;
         
         if (property === 'text') obj.set('text', value); else obj.set(property, value);
+        if (isTextObject(obj)) {
+            syncTextControls(obj);
+            syncMobileTextToolbar(obj);
+        }
         
         if (property === 'fontFamily') {
             document.fonts.load(`1em "${value}"`).then(() => { canvas.requestRenderAll(); saveHistory(); }).catch(() => { canvas.requestRenderAll(); saveHistory(); });
@@ -998,6 +1432,27 @@ function alignLayer(pos) {
     obj.setCoords(); canvas.requestRenderAll(); saveHistory(); updateDimensionsUI(obj);
 }
 
+function nudgeSelectedObjects(deltaX, deltaY) {
+    if (!canvas) return false;
+    const selectedObjects = canvas.getActiveObjects().filter((obj) => obj && !obj.isVectorHandle);
+    if (!selectedObjects.length) return false;
+
+    selectedObjects.forEach((obj) => {
+        const nextLeft = obj.lockMovementX || obj.selectable === false ? obj.left : (obj.left || 0) + deltaX;
+        const nextTop = obj.lockMovementY || obj.selectable === false ? obj.top : (obj.top || 0) + deltaY;
+        obj.set({ left: nextLeft, top: nextTop });
+        obj.setCoords();
+    });
+
+    const active = canvas.getActiveObject();
+    active?.setCoords?.();
+    canvas.requestRenderAll();
+    if (active && active.type !== 'activeSelection') updateDimensionsUI(active);
+    saveHistory();
+    renderLayersPanel();
+    return true;
+}
+
 function rgba2hex(orig) {
     let rgb = orig.replace(/\s/g, '').match(/^rgba?\((\d+),(\d+),(\d+),?([^,\s)]+)?/i);
     let hex = rgb ? (rgb[1] | 1 << 8).toString(16).slice(1) + (rgb[2] | 1 << 8).toString(16).slice(1) + (rgb[3] | 1 << 8).toString(16).slice(1) : orig;
@@ -1017,7 +1472,7 @@ function onObjectSelected(e) {
         document.querySelectorAll('#propZIndex').forEach(el => el.value = canvas.getObjects().indexOf(obj));
         
         const isImg = (obj.type === 'image' && obj.qrData === undefined);
-        const isText = (obj.type === 'i-text' || obj.type === 'text');
+        const isText = isTextObject(obj);
         const isQR = (obj.qrData !== undefined);
         
         document.querySelectorAll('#imageAccordion').forEach(el => el.classList.toggle('d-none', !isImg));
@@ -1043,15 +1498,16 @@ function onObjectSelected(e) {
             obj.lockMovementX = false; obj.lockMovementY = false;
         }
 
-        if(isQR) document.querySelectorAll('#propQrData').forEach(el => el.value = obj.qrData);
+        if(isQR) document.querySelectorAll('#propQrData, #mobileQrContentInput').forEach(el => el.value = obj.qrData);
 
         if(isText) { 
             document.querySelectorAll('#propTextContent').forEach(el => el.value = obj.text);
             document.querySelectorAll('#propFontSize').forEach(el => el.value = obj.fontSize);
             document.querySelectorAll('#propFontFamily').forEach(el => el.value = obj.fontFamily || 'Arial');
-            document.querySelectorAll('#btnBold').forEach(b => b.classList.toggle('active', obj.fontWeight === 'bold'));
-            document.querySelectorAll('#btnItalic').forEach(b => b.classList.toggle('active', obj.fontStyle === 'italic'));
         }
+        syncTextControls(canvas.getActiveObject());
+        syncMobileTextToolbar(canvas.getActiveObject());
+        syncMobileQrToolbar(canvas.getActiveObject());
 
         if(!isImg) {
             const isTrans = (obj.fill === 'transparent' || !obj.fill);
@@ -1086,33 +1542,68 @@ function onObjectSelected(e) {
 // ==========================================
 
 function addText() {
-    const text = new fabric.IText('Double-click to type', { left: TEMPLATE_WIDTH/2, top: TEMPLATE_HEIGHT/2, originX: 'center', originY: 'center', fontFamily: 'Arial', fill: '#000', fontSize: 60 });
-    canvas.add(text); canvas.setActiveObject(text);
+      const text = new fabric.IText('Double-click to type', {
+          left: TEMPLATE_WIDTH/2,
+          top: TEMPLATE_HEIGHT/2,
+          originX: 'center',
+          originY: 'center',
+          fontFamily: 'Arial',
+          fill: '#000',
+          fontSize: 60,
+          textAlign: 'left',
+          direction: 'ltr'
+      });
+      canvas.add(text);
+      canvas.setActiveObject(text);
+      canvas.requestRenderAll();
+      saveHistory();
+      renderLayersPanel();
 }
 
 function addShape(type) {
-    let s; const p = { left: TEMPLATE_WIDTH/2, top: TEMPLATE_HEIGHT/2, originX: 'center', originY: 'center', fill: '#3b82f6' };
-    if (type === 'rect') s = new fabric.Rect({ ...p, width: 200, height: 200 });
-    else if (type === 'circle') s = new fabric.Circle({ ...p, radius: 100 });
-    else if (type === 'triangle') s = new fabric.Triangle({ ...p, width: 200, height: 200 });
-    else if (type === 'line') s = new fabric.Line([0,0,200,0], { ...p, stroke: '#000', strokeWidth: 5 });
-    if(s) { canvas.add(s); canvas.setActiveObject(s); }
+      let s; const p = { left: TEMPLATE_WIDTH/2, top: TEMPLATE_HEIGHT/2, originX: 'center', originY: 'center', fill: '#3b82f6' };
+      if (type === 'rect') s = new fabric.Rect({ ...p, width: 200, height: 200 });
+      else if (type === 'circle') s = new fabric.Circle({ ...p, radius: 100 });
+      else if (type === 'triangle') s = new fabric.Triangle({ ...p, width: 200, height: 200 });
+      else if (type === 'line') s = new fabric.Line([0,0,200,0], { ...p, stroke: '#000', strokeWidth: 5 });
+      if(s) {
+          canvas.add(s);
+          canvas.setActiveObject(s);
+          canvas.requestRenderAll();
+          saveHistory();
+          renderLayersPanel();
+      }
 }
 
 function addQRCode() {
-    const d = "https://signageos.com"; const u = `https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${encodeURIComponent(d)}`;
-    fabric.Image.fromURL(u, (img) => {
-        if(!img) return;
-        img.scaleToWidth(200); img.set({ left: TEMPLATE_WIDTH/2, top: TEMPLATE_HEIGHT/2, originX: 'center', originY: 'center', qrData: d });
-        canvas.add(img); canvas.setActiveObject(img); saveHistory();
-    }, { crossOrigin: 'anonymous' });
+      const d = "https://signageos.com"; const u = `https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${encodeURIComponent(d)}`;
+      fabric.Image.fromURL(u, (img) => {
+          if(!img) return;
+          img.scaleToWidth(200); img.set({ left: TEMPLATE_WIDTH/2, top: TEMPLATE_HEIGHT/2, originX: 'center', originY: 'center', qrData: d });
+          canvas.add(img);
+          canvas.setActiveObject(img);
+          canvas.requestRenderAll();
+          saveHistory();
+          renderLayersPanel();
+      }, { crossOrigin: 'anonymous' });
 }
 
 function updateQRData(v) {
-    const o = canvas.getActiveObject();
-    if (o && o.qrData !== undefined) {
+    const o = getActiveDesignObject() || canvas.getActiveObject();
+    if (isQrObject(o)) {
         o.qrData = v;
-        o.setSrc(`https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${encodeURIComponent(v)}`, () => canvas.requestRenderAll(), { crossOrigin: 'anonymous' });
+        document.querySelectorAll('#propQrData, #mobileQrContentInput').forEach((input) => {
+            if (input !== document.activeElement) input.value = v;
+        });
+        o.setSrc(
+            `https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${encodeURIComponent(v)}`,
+            () => {
+                canvas.requestRenderAll();
+                syncMobileQrToolbar(o);
+            },
+            { crossOrigin: 'anonymous' }
+        );
+        markUnsaved();
     }
 }
 
@@ -1234,14 +1725,98 @@ function unmaskSelected() {
 }
 
 function setZoom(val) {
-    zoomLevel = Math.max(0.1, Math.min(val, 3));
-    document.querySelectorAll('#zoomSlider').forEach(s => s.value = zoomLevel);
-    canvas.setZoom(zoomLevel); canvas.setWidth(TEMPLATE_WIDTH * zoomLevel); canvas.setHeight(TEMPLATE_HEIGHT * zoomLevel);
+    const nextZoom = Number(val);
+    if (!Number.isFinite(nextZoom)) return;
+    zoomLevel = Math.max(0.1, Math.min(nextZoom, 3));
+    document.querySelectorAll('#zoomSlider, #zoomSliderMobile').forEach((s) => {
+        s.value = String(zoomLevel);
+    });
+    canvas.setZoom(zoomLevel);
+    canvas.setWidth(TEMPLATE_WIDTH * zoomLevel);
+    canvas.setHeight(TEMPLATE_HEIGHT * zoomLevel);
+    canvas.calcOffset();
+    canvas.requestRenderAll();
 }
 
 function fitCanvasToScreen() {
     const w = document.getElementById('canvasWrapper');
+    if (!w || !canvas) return;
     setZoom(Math.min((w.clientWidth-60)/TEMPLATE_WIDTH, (w.clientHeight-60)/TEMPLATE_HEIGHT, 1));
+}
+
+function bindEditorControls() {
+    const bindClick = (id, handler) => {
+        const element = document.getElementById(id);
+        if (!element || element.dataset.boundClick === '1') return;
+        element.dataset.boundClick = '1';
+        element.addEventListener('click', (event) => {
+            event.preventDefault();
+            handler();
+        });
+    };
+
+    const bindSlider = (id) => {
+        const element = document.getElementById(id);
+        if (!element || element.dataset.boundInput === '1') return;
+        element.dataset.boundInput = '1';
+        const applyValue = (event) => setZoom(event.target.value);
+        element.addEventListener('input', applyValue);
+        element.addEventListener('change', applyValue);
+    };
+
+    bindSlider('zoomSlider');
+    bindSlider('zoomSliderMobile');
+
+    bindClick('btnZoomOut', () => setZoom(zoomLevel - 0.1));
+    bindClick('btnZoomIn', () => setZoom(zoomLevel + 0.1));
+    bindClick('btnFitCanvas', fitCanvasToScreen);
+    bindClick('btnZoomOutMobile', () => setZoom(zoomLevel - 0.1));
+    bindClick('btnZoomInMobile', () => setZoom(zoomLevel + 0.1));
+    bindClick('btnFitMobile', fitCanvasToScreen);
+    bindClick('btnUndo', undo);
+    bindClick('btnRedo', redo);
+    bindClick('btnMobileTextBold', toggleTextWeight);
+    bindClick('btnMobileTextItalic', toggleTextStyle);
+    bindClick('btnMobileTextUnderline', toggleTextUnderline);
+    bindClick('btnMobileAlignLeft', () => setTextAlign('left'));
+    bindClick('btnMobileAlignCenter', () => setTextAlign('center'));
+    bindClick('btnMobileAlignRight', () => setTextAlign('right'));
+    bindClick('btnMobileDirectionLtr', () => setTextDirection('ltr'));
+    bindClick('btnMobileDirectionRtl', () => setTextDirection('rtl'));
+    bindClick('btnMobileLayerBack', () => moveActiveLayerStack(-1));
+    bindClick('btnMobileLayerForward', () => moveActiveLayerStack(1));
+    bindClick('btnMobileLayerVisibility', toggleActiveLayerVisibility);
+    bindClick('btnMobileLayerLock', toggleActiveLayerLock);
+    bindClick('btnMobileLayerDelete', deleteActiveLayer);
+    bindClick('btnOpenTextProps', () => {
+        const panel = document.getElementById('propertiesOffcanvas');
+        if (!panel || !window.bootstrap) return;
+        bootstrap.Offcanvas.getOrCreateInstance(panel).show();
+    });
+    bindClick('btnOpenQrProps', () => {
+        const panel = document.getElementById('propertiesOffcanvas');
+        if (!panel || !window.bootstrap) return;
+        bootstrap.Offcanvas.getOrCreateInstance(panel).show();
+    });
+
+    const mobileFontFamily = document.getElementById('mobileTextFontFamily');
+    if (mobileFontFamily && mobileFontFamily.dataset.boundChange !== '1') {
+        mobileFontFamily.dataset.boundChange = '1';
+        mobileFontFamily.addEventListener('change', (event) => {
+            updateStyle('fontFamily', event.target.value);
+            activateMobileTextToolbar();
+        });
+    }
+
+    const mobileQrContentInput = document.getElementById('mobileQrContentInput');
+    if (mobileQrContentInput && mobileQrContentInput.dataset.boundInput !== '1') {
+        mobileQrContentInput.dataset.boundInput = '1';
+        mobileQrContentInput.addEventListener('input', (event) => {
+            updateQRData(event.target.value);
+            activateMobileQrToolbar();
+        });
+        mobileQrContentInput.addEventListener('focus', activateMobileQrToolbar);
+    }
 }
 
 // ==========================================
@@ -1707,7 +2282,24 @@ function setupPanning() {
 
 function setupKeyboardShortcuts() {
     document.addEventListener('keydown', (e) => {
-        if(e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        const target = e.target;
+        if (
+            target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable
+        ) return;
+        const activeObject = canvas?.getActiveObject?.();
+        if (isTextObject(activeObject) && activeObject.isEditing) return;
+
+        const step = e.shiftKey ? 10 : 1;
+        if (!e.ctrlKey && !e.metaKey) {
+            if (e.key === 'ArrowLeft') { e.preventDefault(); if (nudgeSelectedObjects(-step, 0)) return; }
+            if (e.key === 'ArrowRight') { e.preventDefault(); if (nudgeSelectedObjects(step, 0)) return; }
+            if (e.key === 'ArrowUp') { e.preventDefault(); if (nudgeSelectedObjects(0, -step)) return; }
+            if (e.key === 'ArrowDown') { e.preventDefault(); if (nudgeSelectedObjects(0, step)) return; }
+        }
+
         if (e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
         if (e.key === 'p' || e.key === 'P') setVectorMode(vectorMode === 'pen' ? 'select' : 'pen');
         if (e.key === 'v' || e.key === 'V') setVectorMode('select');
@@ -1716,7 +2308,12 @@ function setupKeyboardShortcuts() {
             if (e.key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
             if (e.key === 'c') { e.preventDefault(); copySelected(); }
             if (e.key === 'v') { e.preventDefault(); pasteCopied(); }
-            if (e.key === 's') { e.preventDefault(); document.getElementById('btnSaveTemplate').click(); }
+            if (e.key === 's') {
+                e.preventDefault();
+                const saveBtn = document.getElementById('btnSaveTemplate');
+                if (saveBtn) saveBtn.click();
+                else requestTemplateSave();
+            }
         }
     });
 }
@@ -1729,10 +2326,10 @@ function saveHistory(skipFlag = false) {
     } 
 }
 function undo() { 
-    if (historyStack.length > 1) { isHistoryModifying = true; redoStack.push(historyStack.pop()); canvas.loadFromJSON(historyStack[historyStack.length - 1], () => { canvas.renderAll(); isHistoryModifying = false; renderLayersPanel(); markUnsaved(); }); } 
+    if (historyStack.length > 1) { isHistoryModifying = true; redoStack.push(historyStack.pop()); canvas.loadFromJSON(historyStack[historyStack.length - 1], () => { canvas.renderAll(); isHistoryModifying = false; renderLayersPanel(); syncTextControls(); syncMobileTextToolbar(); syncMobileQrToolbar(); markUnsaved(); }); } 
 }
 function redo() { 
-    if (redoStack.length > 0) { isHistoryModifying = true; const n = redoStack.pop(); historyStack.push(n); canvas.loadFromJSON(n, () => { canvas.renderAll(); isHistoryModifying = false; renderLayersPanel(); markUnsaved(); }); } 
+    if (redoStack.length > 0) { isHistoryModifying = true; const n = redoStack.pop(); historyStack.push(n); canvas.loadFromJSON(n, () => { canvas.renderAll(); isHistoryModifying = false; renderLayersPanel(); syncTextControls(); syncMobileTextToolbar(); syncMobileQrToolbar(); markUnsaved(); }); } 
 }
 
 function copySelected() { const a = canvas.getActiveObject(); if (a) a.clone((c) => clipboard = c, ['qrData', 'isCustomVector', 'customNodes', 'isClosed', 'originalMaskData', 'maskEditMode']); }
@@ -1781,17 +2378,25 @@ function onObjectDeselected() {
             document.querySelectorAll('#noSelectionMsg').forEach(el => el.classList.remove('d-none')); 
             document.querySelectorAll('#propsForm').forEach(el => el.classList.add('d-none')); 
         }
+        syncTextControls();
+        syncMobileTextToolbar();
+        syncMobileQrToolbar();
         renderLayersPanel(); 
     }, 10);
 }
 
 function deleteSelected() { 
-    try { const obs = canvas.getActiveObjects(); if (obs.length) { canvas.discardActiveObject(); obs.forEach(o => canvas.remove(o)); clearVectorHandles(); saveHistory(); renderLayersPanel(); } } catch (error) {}
+    try { const obs = canvas.getActiveObjects(); if (obs.length) { canvas.discardActiveObject(); obs.forEach(o => canvas.remove(o)); clearVectorHandles(); syncTextControls(); syncMobileTextToolbar(); syncMobileQrToolbar(); saveHistory(); renderLayersPanel(); } } catch (error) {}
 }
 
 async function performTemplateSave() {
-    const btn = document.getElementById('btnSaveTemplate'); const old = btn.innerHTML;
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>Saving...'; btn.disabled = true;
+    const btn = document.getElementById('btnSaveTemplate');
+    const old = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>Saving...';
+        btn.disabled = true;
+    }
+    setEmbeddedEditorBanner('');
     try {
         const res = await fetch(`/api/templates/save/${TEMPLATE_ID}`, { 
             method: 'POST', 
@@ -1805,21 +2410,41 @@ async function performTemplateSave() {
         });
         const data = await res.json();
         if (data.status === 'success') { 
-            btn.innerHTML = '<i class="fas fa-check me-2"></i>Saved'; 
+            if (btn) {
+                btn.innerHTML = '<i class="fas fa-check me-2"></i>Saved';
+            }
             hasUnsavedChanges = false; // System safety flag cleared
-            setTimeout(() => { btn.innerHTML = old; btn.disabled = false; }, 2000); 
+            syncEmbeddedDirtyState();
+            notifyTemplateEditorParent('saved', {
+                template: data.template || window.templateEditorBridge.getTemplateMeta()
+            });
+            if (btn) {
+                setTimeout(() => { btn.innerHTML = old; btn.disabled = false; }, 2000);
+            }
         } else throw new Error(data.message || "Unknown error");
-    } catch (e) { alert('Save Error: ' + e.message); btn.innerHTML = old; btn.disabled = false; }
+    } catch (e) {
+        if (isEmbeddedTemplateEditor) {
+            setEmbeddedEditorBanner(`Save error: ${e.message}`, 'danger');
+        } else {
+            alert('Save Error: ' + e.message);
+        }
+        if (btn) {
+            btn.innerHTML = old;
+            btn.disabled = false;
+        }
+    }
 }
 
-document.getElementById('btnSaveTemplate').addEventListener('click', async () => {
+async function requestTemplateSave() {
     const issues = getTemplateValidationIssues();
     if (issues.length > 0) {
         openValidationModal(issues, performTemplateSave);
         return;
     }
     await performTemplateSave();
-});
+}
+
+document.getElementById('btnSaveTemplate')?.addEventListener('click', requestTemplateSave);
 
 document.getElementById('fixAllValidationBtn')?.addEventListener('click', () => {
     validationIssuesCache.forEach(issue => applyValidationFix(issue));

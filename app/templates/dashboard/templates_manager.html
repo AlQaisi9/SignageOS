@@ -1,26 +1,8 @@
 {% extends "base.html" %}
+{% block page_key %}templatesManager{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/templates-manager.css') }}">{% endblock %}
+{% block page_scripts %}<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/pages/templates-manager.js') }}"></script>{% endblock %}
 {% block content %}
-<style>
-    @media (max-width: 576px) {
-        .mobile-w-100 { width: 100% !important; }
-    }
-
-    #gridView .template-item {
-        position: relative;
-    }
-
-    #gridView .template-item .card {
-        overflow: visible;
-    }
-
-    #gridView .template-item.dropdown-open {
-        z-index: 30;
-    }
-
-    #gridView .template-item .dropdown-menu {
-        z-index: 1080;
-    }
-</style>
 <div class="container-fluid">
     <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center mb-4 gap-3">
         <div class="text-center text-sm-start">
@@ -32,7 +14,7 @@
         </button>
     </div>
 
-    <div class="row g-3 mb-4">
+    <div class="row g-3 mb-4" id="templateStatsRow">
         <div class="col-6 col-md-3">
             <div class="card border-0 shadow-sm border-start border-4 border-warning h-100">
                 <div class="card-body py-3">
@@ -70,9 +52,9 @@
         {% for t in templates %}
         <div class="col-12 col-md-4 col-xl-3 template-item" data-name="{{ t.name|lower }}">
             <div class="card h-100 border-0 shadow-sm hover-lift">
-                <a href="{{ url_for('main.edit_template', id=t.id) }}" class="ratio ratio-16x9 bg-white rounded-top border-bottom overflow-hidden d-flex align-items-center justify-content-center">
+                <button type="button" class="ratio ratio-16x9 bg-white rounded-top border-bottom overflow-hidden d-flex align-items-center justify-content-center template-editor-launcher btn p-0" data-template-edit-url="{{ url_for('main.edit_template', id=t.id, embedded=1) }}">
                     <iframe src="{{ url_for('main.render_template_public', id=t.id) }}" style="width: 100%; height: 100%; pointer-events: none; border: none; background: #fff;" loading="lazy"></iframe>
-                </a>
+                </button>
                 <div class="card-body">
                     <div class="d-flex justify-content-between align-items-start mb-1">
                         <h6 class="fw-bold mb-0 text-truncate" style="max-width: 85%;" title="{{ t.name }}">{{ t.name }}</h6>
@@ -80,9 +62,10 @@
                             <button class="btn btn-link text-muted p-0" data-bs-toggle="dropdown"><i class="fas fa-ellipsis-v"></i></button>
                             <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0">
                                 <li><a class="dropdown-item py-2" href="{{ url_for('main.render_template_public', id=t.id) }}" target="_blank"><i class="fas fa-eye me-2 text-success"></i>Live Preview</a></li>
-                                <li><a class="dropdown-item py-2" href="{{ url_for('main.edit_template', id=t.id) }}"><i class="fas fa-pen me-2 text-primary"></i>Edit</a></li>
+                                <li><button type="button" class="dropdown-item py-2 template-editor-launcher" data-template-edit-url="{{ url_for('main.edit_template', id=t.id, embedded=1) }}"><i class="fas fa-pen me-2 text-primary"></i>Edit</button></li>
                                 <li>
-                                    <form action="{{ url_for('main.duplicate_template', id=t.id) }}" method="POST">
+                                    <form action="{{ url_for('main.duplicate_template', id=t.id) }}" method="POST" class="js-template-duplicate-form">
+                                        <input type="hidden" name="embedded" value="1">
                                         <button class="dropdown-item py-2"><i class="fas fa-copy me-2 text-secondary"></i>Duplicate</button>
                                     </form>
                                 </li>
@@ -142,8 +125,9 @@
                         <td><span class="badge bg-light text-dark border">{{ t.width }}x{{ t.height }}</span></td>
                         <td class="text-end text-nowrap">
                             <a href="{{ url_for('main.render_template_public', id=t.id) }}" target="_blank" class="btn btn-sm btn-outline-success me-1" title="Live Preview"><i class="fas fa-eye"></i></a>
-                            <a href="{{ url_for('main.edit_template', id=t.id) }}" class="btn btn-sm btn-outline-primary me-1" title="Edit"><i class="fas fa-pen"></i></a>
-                            <form action="{{ url_for('main.duplicate_template', id=t.id) }}" method="POST" class="d-inline">
+                            <button type="button" class="btn btn-sm btn-outline-primary me-1 template-editor-launcher" data-template-edit-url="{{ url_for('main.edit_template', id=t.id, embedded=1) }}" title="Edit"><i class="fas fa-pen"></i></button>
+                            <form action="{{ url_for('main.duplicate_template', id=t.id) }}" method="POST" class="d-inline js-template-duplicate-form">
+                                <input type="hidden" name="embedded" value="1">
                                 <button class="btn btn-sm btn-outline-secondary me-1" title="Duplicate"><i class="fas fa-copy"></i></button>
                             </form>
                             <form action="{{ url_for('main.delete_template', id=t.id) }}" method="POST" class="d-inline" data-csp-onsubmit="return confirm('Delete template permanently?');">
@@ -158,7 +142,7 @@
     </div>
 
     {% if templates_pagination is defined and templates_pagination.pages > 1 %}
-    <div class="d-flex justify-content-center mt-4">
+    <div class="d-flex justify-content-center mt-4" id="templatePagination">
         <nav aria-label="Templates pages">
             <ul class="pagination pagination-sm mb-0">
                 <li class="page-item {{ 'disabled' if not templates_pagination.has_prev else '' }}">
@@ -192,7 +176,7 @@
 
 <div class="modal fade" id="newTemplateModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered">
-        <form action="{{ url_for('main.create_template') }}" method="POST" class="modal-content">
+        <form action="{{ url_for('main.create_template') }}" method="POST" class="modal-content" id="newTemplateForm">
             <div class="modal-header"><h5 class="modal-title">New Canvas Design</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
             <div class="modal-body">
                 <div class="mb-3"><label class="form-label fw-bold small">Design Name</label><input type="text" name="name" class="form-control" required></div>
@@ -200,41 +184,42 @@
                     <div class="col-6"><label class="form-label fw-bold small">Width (px)</label><input type="number" name="width" value="1920" class="form-control" required></div>
                     <div class="col-6"><label class="form-label fw-bold small">Height (px)</label><input type="number" name="height" value="1080" class="form-control" required></div>
                 </div>
+                <input type="hidden" name="embedded" value="1">
             </div>
             <div class="modal-footer"><button class="btn btn-primary w-100 fw-bold">Open Canvas Editor</button></div>
         </form>
     </div>
 </div>
-<script nonce="{{ csp_nonce() }}">
-    function switchView(view) {
-        const grid = document.getElementById('gridView');
-        const list = document.getElementById('listView');
-        const btnG = document.getElementById('btnGrid');
-        const btnL = document.getElementById('btnList');
 
-        if (view === 'grid') {
-            grid.classList.remove('d-none');
-            list.classList.add('d-none');
-            btnG.classList.replace('btn-light', 'btn-secondary');
-            btnL.classList.replace('btn-secondary', 'btn-light');
-        } else {
-            list.classList.remove('d-none');
-            grid.classList.add('d-none');
-            btnL.classList.replace('btn-light', 'btn-secondary');
-            btnG.classList.replace('btn-secondary', 'btn-light');
-        }
-    }
-
-    document.addEventListener('show.bs.dropdown', (event) => {
-        const card = event.target.closest('.template-item');
-        if (card) card.classList.add('dropdown-open');
-    });
-
-    document.addEventListener('hidden.bs.dropdown', (event) => {
-        const card = event.target.closest('.template-item');
-        if (card) card.classList.remove('dropdown-open');
-    });
-</script>
+<div class="modal fade" id="templateEditorModal" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false" aria-hidden="true">
+    <div class="modal-dialog modal-fullscreen-lg-down modal-xl modal-dialog-centered">
+        <div class="modal-content h-100">
+            <div class="modal-header border-bottom">
+                <div class="d-flex align-items-center gap-2">
+                    <div class="bg-primary bg-opacity-10 text-primary rounded-circle d-flex align-items-center justify-content-center template-editor-modal-icon">
+                        <i class="fas fa-object-ungroup"></i>
+                    </div>
+                    <div>
+                        <h5 class="modal-title mb-0 template-editor-modal-title">Template Designer</h5>
+                        <div class="small text-muted template-editor-modal-status" id="templateEditorModalStatus">Create, edit, and save designs without leaving this page.</div>
+                    </div>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="templateEditorSettingsBtn">
+                        <i class="fas fa-cog"></i><span class="d-none d-md-inline ms-1">Settings</span>
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="templateEditorSaveBtn">
+                        <i class="fas fa-save"></i><span class="d-none d-md-inline ms-1">Save</span>
+                    </button>
+                    <button type="button" class="btn-close" id="templateEditorCloseBtn" aria-label="Close"></button>
+                </div>
+            </div>
+            <div class="modal-body p-0 overflow-hidden">
+                <iframe id="templateEditorFrame" class="template-editor-frame" src="about:blank" title="Template Designer"></iframe>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 

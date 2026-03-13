@@ -1,38 +1,9 @@
 {% extends "base.html" %}
+{% block page_key %}users{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/users.css') }}">{% endblock %}
+{% block page_scripts %}<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/pages/users.js') }}"></script>{% endblock %}
 
 {% block content %}
-<style>
-    .user-table-avatar {
-        width: 32px;
-        height: 32px;
-        border-radius: 50%;
-        background: linear-gradient(135deg, #6c757d 0%, #495057 100%);
-        color: #fff;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 0.75rem;
-        font-weight: 700;
-        flex-shrink: 0;
-    }
-    .users-table td, .users-table th { white-space: nowrap; }
-    .users-table td:first-child, .users-table th:first-child { min-width: 220px; }
-    .users-table td:last-child, .users-table th:last-child { min-width: 120px; }
-    .user-muted-line {
-        display: block;
-        white-space: normal;
-        overflow-wrap: anywhere;
-        word-break: break-word;
-        line-height: 1.35;
-    }
-    .user-form-hint {
-        display: block;
-        margin-top: 0.35rem;
-        line-height: 1.35;
-        white-space: normal;
-    }
-</style>
-
 <div class="container-fluid">
     
     <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center mb-4 gap-3">
@@ -52,7 +23,7 @@
     </div>
 
     <div class="row g-3 mb-4">
-        <div class="col-12 col-sm-6 col-md-4">
+        <div class="col-6 col-md-4">
             <div class="card border-0 shadow-sm border-start border-4 border-primary h-100">
                 <div class="card-body py-3">
                     <div class="d-flex flex-column flex-lg-row align-items-center text-center text-md-start">
@@ -67,7 +38,7 @@
                 </div>
             </div>
         </div>
-        <div class="col-12 col-sm-6 col-md-4">
+        <div class="col-6 col-md-4">
             <div class="card border-0 shadow-sm border-start border-4 border-danger h-100">
                 <div class="card-body py-3">
                     <div class="d-flex flex-column flex-lg-row align-items-center text-center text-md-start">
@@ -82,7 +53,7 @@
                 </div>
             </div>
         </div>
-        <div class="col-12 col-sm-6 col-md-4">
+        <div class="col-6 col-md-4">
             <div class="card border-0 shadow-sm border-start border-4 border-info h-100">
                 <div class="card-body py-3">
                     <div class="d-flex flex-column flex-lg-row align-items-center text-center text-md-start">
@@ -421,70 +392,6 @@
         </div>
     </div>
 </div>
-
-<script nonce="{{ csp_nonce() }}">
-    // 1. View Switching
-    function switchView(view) {
-        const grid = document.getElementById('gridView');
-        const list = document.getElementById('listView');
-        const btnG = document.getElementById('btnGrid');
-        const btnL = document.getElementById('btnList');
-        localStorage.setItem('usersView', view);
-
-        if (view === 'grid') {
-            grid.classList.remove('d-none'); list.classList.add('d-none');
-            btnG.classList.replace('btn-light', 'btn-secondary'); btnL.classList.replace('btn-secondary', 'btn-light');
-        } else {
-            list.classList.remove('d-none'); grid.classList.add('d-none');
-            btnL.classList.replace('btn-light', 'btn-secondary'); btnG.classList.replace('btn-secondary', 'btn-light');
-        }
-    }
-
-    document.addEventListener('DOMContentLoaded', () => {
-        const savedView = localStorage.getItem('usersView') || 'list';
-        switchView(savedView);
-    });
-
-    // 2. Edit User Logic
-    const editUserModalEl = document.getElementById('editUserModal');
-    if (editUserModalEl) {
-        editUserModalEl.addEventListener('show.bs.modal', (event) => {
-            const trigger = event.relatedTarget;
-            if (!trigger) return;
-            const id = trigger.getAttribute('data-user-id');
-            const firstName = trigger.getAttribute('data-user-first-name') || '';
-            const lastName = trigger.getAttribute('data-user-last-name') || '';
-            const username = trigger.getAttribute('data-user-username') || '';
-            const email = trigger.getAttribute('data-user-email') || '';
-            const role = trigger.getAttribute('data-user-role') || 'uploader';
-            const deptId = trigger.getAttribute('data-user-dept') || '';
-
-            const form = document.getElementById('editUserForm');
-            form.action = `/users/update/${id}`;
-            document.getElementById('editFirstName').value = firstName;
-            document.getElementById('editLastName').value = lastName;
-            document.getElementById('editUsername').value = username;
-            document.getElementById('editEmail').value = email;
-            document.getElementById('editRole').value = role;
-            document.getElementById('editDept').value = deptId ? String(deptId) : '';
-        });
-    }
-
-    // 3. Search Filter
-    function filterUsers() {
-        const input = document.getElementById('userSearch').value.toLowerCase();
-        const items = document.querySelectorAll('.user-item');
-        
-        items.forEach(item => {
-            const name = item.getAttribute('data-name');
-            if (name.includes(input)) {
-                item.classList.remove('d-none');
-            } else {
-                item.classList.add('d-none');
-            }
-        });
-    }
-</script>
 {% endblock %}
 
 

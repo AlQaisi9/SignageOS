@@ -80,6 +80,14 @@ def _get_support_email():
     return value or 'info.signageos@gmail.com'
 
 
+def _otp_enabled():
+    return bool(current_app.config.get('OTP_ENABLED', True))
+
+
+def _user_requires_otp(user):
+    return _otp_enabled() and bool(getattr(user, 'two_factor_enabled', True))
+
+
 def _flash_unregistered_email():
     support_email = _get_support_email()
     flash(f'This email is not registered. Please contact {support_email}.', 'warning')
@@ -445,7 +453,7 @@ def login():
             # Security check: Ensure 'next' is a local in-app path only.
             if not _is_safe_next_path(next_page):
                 next_page = url_for('main.dashboard')
-            if bool(getattr(user, 'two_factor_enabled', True)):
+            if _user_requires_otp(user):
                 if not _start_otp_login_flow(user, next_page, 'auth.login_password_ok'):
                     return _render_login(503)
                 return redirect(url_for('auth.login_otp'))
@@ -472,6 +480,15 @@ def login_otp():
         return redirect(url_for('main.dashboard'))
 
     pending_user_id = session.get('pending_login_user_id')
+    if not _otp_enabled():
+        if pending_user_id:
+            user = User.query.get(pending_user_id)
+            if user and bool(getattr(user, 'account_active', True)):
+                return _complete_login_without_otp(user, session.get('pending_login_next'), 'auth.login_otp_disabled')
+        session.pop('pending_login_user_id', None)
+        session.pop('pending_login_next', None)
+        return redirect(url_for('auth.login'))
+
     if not pending_user_id:
         flash('Start login first.', 'warning')
         return redirect(url_for('auth.login'))
@@ -570,7 +587,6 @@ def login_google():
     if current_user.is_authenticated:
         return redirect(url_for('main.dashboard'))
     if not _oauth_login_enabled('google'):
-        flash('Google sign-in is not configured.', 'warning')
         return redirect(url_for('auth.login'))
 
     client = _ensure_oauth_client('google')
@@ -591,7 +607,6 @@ def login_google():
 @auth_bp.route('/auth/google/callback')
 def login_google_callback():
     if not _oauth_login_enabled('google'):
-        flash('Google sign-in is not configured.', 'warning')
         return redirect(url_for('auth.login'))
 
     client = _ensure_oauth_client('google')
@@ -637,7 +652,7 @@ def login_google_callback():
     next_page = session.pop('oauth_login_next', None)
     if not _is_safe_next_path(next_page):
         next_page = url_for('main.dashboard')
-    if bool(getattr(user, 'two_factor_enabled', True)):
+    if _user_requires_otp(user):
         if not _start_otp_login_flow(user, next_page, 'auth.login_google_ok'):
             return _render_login(503)
         return redirect(url_for('auth.login_otp'))
@@ -654,7 +669,6 @@ def login_microsoft():
     if current_user.is_authenticated:
         return redirect(url_for('main.dashboard'))
     if not _oauth_login_enabled('microsoft'):
-        flash('Microsoft sign-in is not configured.', 'warning')
         return redirect(url_for('auth.login'))
 
     client = _ensure_oauth_client('microsoft')
@@ -675,7 +689,6 @@ def login_microsoft():
 @auth_bp.route('/auth/microsoft/callback')
 def login_microsoft_callback():
     if not _oauth_login_enabled('microsoft'):
-        flash('Microsoft sign-in is not configured.', 'warning')
         return redirect(url_for('auth.login'))
 
     client = _ensure_oauth_client('microsoft')
@@ -723,7 +736,7 @@ def login_microsoft_callback():
     next_page = session.pop('oauth_login_next', None)
     if not _is_safe_next_path(next_page):
         next_page = url_for('main.dashboard')
-    if bool(getattr(user, 'two_factor_enabled', True)):
+    if _user_requires_otp(user):
         if not _start_otp_login_flow(user, next_page, 'auth.login_microsoft_ok'):
             return _render_login(503)
         return redirect(url_for('auth.login_otp'))

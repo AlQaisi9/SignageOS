@@ -1,0 +1,43 @@
+.user-table-avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #6c757d 0%, #495057 100%);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.75rem;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.users-table td,
+.users-table th {
+    white-space: nowrap;
+}
+
+.users-table td:first-child,
+.users-table th:first-child {
+    min-width: 220px;
+}
+
+.users-table td:last-child,
+.users-table th:last-child {
+    min-width: 120px;
+}
+
+.user-muted-line {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    line-height: 1.35;
+}
+
+.user-form-hint {
+    display: block;
+    margin-top: 0.35rem;
+    line-height: 1.35;
+    white-space: normal;
+}

@@ -1,10 +1,14 @@
 {% extends "base.html" %}
+{% block page_key %}surveyBuilder{% endblock %}
+{% block page_scripts %}<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/pages/survey-builder.js') }}"></script>{% endblock %}
 
 {% block content %}
-<script nonce="{{ csp_nonce() }}">
-    window.surveyId = {{ survey.id if survey else 'null' }};
-    window.existingQuestions = {{ survey.questions | tojson | safe if survey else '[]' }};
-</script>
+<div id="surveyBuilderConfig"
+     class="d-none"
+     data-survey-id="{{ survey.id if survey else '' }}"
+     data-existing-questions='{{ (survey.questions if survey else [])|tojson|forceescape }}'
+     data-create-url="{{ url_for('main.create_survey') }}">
+</div>
 
 <div class="container-fluid pb-5">
     <div class="d-flex flex-column flex-md-row justify-content-between align-items-center mb-4 gap-3">
@@ -149,107 +153,5 @@
     </div>
 </template>
 
-<script nonce="{{ csp_nonce() }}">
-    const container = document.getElementById('questionsContainer');
-
-    // INITIAL LOAD LOGIC
-    document.addEventListener('DOMContentLoaded', () => {
-        if (window.existingQuestions && window.existingQuestions.length > 0) {
-            window.existingQuestions.forEach(q => {
-                // Skip system questions if they were prepended
-                if(q.id === 'sys_name' || q.id === 'sys_email') return;
-                
-                addQuestion(q.type, q.text, q.options);
-            });
-        }
-    });
-
-    function addQuestion(type, val = '', options = []) {
-        const tmpl = document.getElementById(`q-${type}-template`);
-        const clone = tmpl.content.cloneNode(true);
-        
-        // Populate Title if existing
-        if(val) clone.querySelector('.q-title').value = val;
-
-        // If it's a choice/checkbox
-        if(type === 'choice' || type === 'checkbox') {
-            const optContainer = clone.querySelector('.options-container');
-            if(options.length > 0) {
-                options.forEach(opt => addOptionUI(optContainer, type === 'choice' ? 'radio' : 'checkbox', opt));
-            } else {
-                addOptionUI(optContainer, type === 'choice' ? 'radio' : 'checkbox');
-            }
-        }
-        
-        container.appendChild(clone);
-    }
-
-    function removeCard(btn) { btn.closest('.card').remove(); }
-
-    function addOption(btn, type) {
-        const optContainer = btn.previousElementSibling;
-        addOptionUI(optContainer, type);
-    }
-
-    function addOptionUI(container, type, val = '') {
-        const div = document.createElement('div');
-        div.className = "d-flex align-items-center mb-2 option-row";
-        const icon = type === 'radio' ? '<i class="far fa-circle text-muted me-2"></i>' : '<i class="far fa-check-square text-muted me-2"></i>';
-        
-        div.innerHTML = `
-            ${icon}
-            <input type="text" class="form-control form-control-sm border-0 border-bottom rounded-0 q-option" placeholder="Option" value="${val}" required>
-            <button class="btn btn-link text-muted ms-2" data-csp-onclick="this.parentElement.remove()"><i class="fas fa-times"></i></button>
-        `;
-        container.appendChild(div);
-    }
-
-    async function saveSurvey() {
-        const title = document.getElementById('surveyTitle').value;
-        if(!title) { alert("Please enter a survey title"); return; }
-
-        const questions = [];
-        const cards = document.querySelectorAll('.question-card');
-        
-        cards.forEach((card, index) => {
-            const type = card.dataset.type;
-            const text = card.querySelector('.q-title').value;
-            const id = `q_${Date.now()}_${index}`;
-            const qObj = { id, type, text };
-            
-            if(type === 'choice' || type === 'checkbox') {
-                const opts = [];
-                card.querySelectorAll('.q-option').forEach(opt => {
-                    if(opt.value) opts.push(opt.value);
-                });
-                qObj.options = opts;
-            }
-            questions.push(qObj);
-        });
-
-        const payload = {
-            title: title,
-            description: document.getElementById('surveyDesc').value,
-            collect_email: document.getElementById('collectInfo').checked,
-            questions: questions
-        };
-
-        const targetUrl = window.surveyId ? `/surveys/update/${window.surveyId}` : "{{ url_for('main.create_survey') }}";
-
-        try {
-            const res = await fetch(targetUrl, {
-                method: "POST",
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json();
-            if(data.status === 'success') {
-                window.location.href = data.redirect;
-            } else {
-                alert("Error saving: " + data.error);
-            }
-        } catch(e) { alert("Network error occurred."); }
-    }
-</script>
 {% endblock %}
 

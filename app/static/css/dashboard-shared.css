@@ -1,0 +1,12 @@
+@media (max-width: 576px) {
+    .mobile-w-100 {
+        width: 100% !important;
+    }
+}
+
+/* Shared utility for optional page-level scroll areas inside dashboard cards. */
+.dashboard-scroll-area {
+    max-height: 62vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+}

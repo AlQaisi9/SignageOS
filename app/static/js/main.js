@@ -1,29 +1,3 @@
-function identifyAllScreens() {
-    if(!confirm("Show identity overlay on ALL connected screens?")) return;
-    
-    // Optional: Change button text temporarily
-    const btn = event.currentTarget;
-    const originalHtml = btn.innerHTML;
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Sending...';
-    btn.disabled = true;
-
-    fetch('/screen/identify/all', { method: 'POST' })
-        .then(response => response.json())
-        .then(data => {
-            console.log(data.message);
-            // Restore button
-            setTimeout(() => {
-                btn.innerHTML = originalHtml;
-                btn.disabled = false;
-            }, 1000);
-        })
-        .catch(err => {
-            console.error(err);
-            btn.innerHTML = originalHtml;
-            btn.disabled = false;
-        });
-}
-
 const socket = io();
 window.appSocket = socket;
 

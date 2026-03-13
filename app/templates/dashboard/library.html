@@ -1,40 +1,15 @@
 {% extends "base.html" %}
+{% block page_key %}library{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/library.css') }}">{% endblock %}
+{% block page_scripts %}
+<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/audio_wave_shared.js') }}"></script>
+<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/library.js') }}"></script>
+{% endblock %}
 
 {% block content %}
-<script nonce="{{ csp_nonce() }}">
-    // 1. Pass the CURRENT FOLDER ID to JS (so uploads know where they are going)
-    window.currentFolderId = {{ current_folder.id if current_folder else 'null' }};
-
-    // 2. Pass existing files IN THIS VIEW to JS for duplicate checking
-    // We use tojson to safely handle special characters like quotes
-    window.existingMediaObjects = [
-        {% for item in media %}
-            { "id": {{ item.id }}, "name": {{ item.name | tojson | safe }} },
-        {% endfor %}
-    ];
-</script>
-<style>
-    /* CUSTOM MOBILE STYLES */
-    @media (max-width: 768px) {
-        .search-form { width: 100% !important; }
-        .breadcrumb-container { width: 100%; }
-        .mobile-stack { flex-direction: column !important; align-items: stretch !important; }
-        
-        /* Force container to be full width on mobile */
-        .mobile-full-width { width: 100% !important; }
-        
-        /* Make buttons stretch evenly on mobile */
-        .mobile-btn-fill { flex: 1 1 auto; }
-    }
-
-    .library-scroll-area {
-        max-height: 62vh;
-        overflow-y: auto;
-        overflow-x: hidden;
-    }
-</style>
-
-<div class="container-fluid position-relative">
+<div id="libraryRoot"
+     class="container-fluid position-relative"
+     data-current-folder-id="{{ current_folder.id if current_folder else '' }}">
     
     <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center mb-4 gap-3">
         
@@ -249,6 +224,8 @@
             <div class="col-6 col-md-4 col-lg-3 col-xl-2">
                 <div class="card h-100 border-0 shadow-sm position-relative selection-card" 
                      id="card-{{ item.id }}" 
+                     data-media-id="{{ item.id }}"
+                     data-media-name="{{ item.name }}"
                      data-csp-onclick="toggleSelect({{ item.id }})">
 
                     <div class="position-absolute top-0 start-0 p-2 z-3">
@@ -338,7 +315,11 @@
                 </thead>
                 <tbody>
                     {% for item in media %}
-                    <tr id="row-{{ item.id }}" data-csp-onclick="toggleSelect({{ item.id }})" class="cursor-pointer">
+                    <tr id="row-{{ item.id }}"
+                        data-media-id="{{ item.id }}"
+                        data-media-name="{{ item.name }}"
+                        data-csp-onclick="toggleSelect({{ item.id }})"
+                        class="cursor-pointer">
                         <td><input type="checkbox" class="form-check-input visual-checkbox" id="chk-list-{{ item.id }}" disabled></td>
                         <td data-csp-onclick="openPreview(event, '{{ item.file_type }}', '{{ item.filename if ('http' in item.filename or item.file_type in ['web', 'template', 'youtube', 'qr']) else r2_domain + '/' + item.filename }}', '{{ item.name }}')">
                             {% if item.file_type == 'image' %}
@@ -680,9 +661,6 @@
     </div>
 </div>
 <form id="bulkDeleteForm" action="{{ url_for('main.bulk_delete_media') }}" method="POST" class="d-none"></form>
-
-<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/audio_wave_shared.js') }}"></script>
-<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/library.js') }}"></script>
 {% endblock %}
 
 

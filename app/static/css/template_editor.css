@@ -38,6 +38,10 @@
 
 /* Mobile Adjustments */
 @media (max-width: 768px) {
+    #templateEditorWorkspace {
+        flex-direction: column !important;
+    }
+
     .editor-toolbar {
         flex-direction: row !important;
         width: 100% !important;
@@ -45,12 +49,24 @@
         min-width: unset;
         border-right: none !important;
         border-bottom: 1px solid #dee2e6;
-        position: absolute;
-        bottom: 0;
-        left: 0;
+        position: relative;
+        bottom: auto;
+        left: auto;
         z-index: 100;
         overflow-x: auto;
+        overflow-y: hidden;
+        order: 2;
+        padding: 0.5rem !important;
     }
     .tool-btn { flex-shrink: 0; }
-    #canvasWrapper { height: calc(100% - 70px); }
+    #canvasWrapper {
+        height: auto;
+        width: 100%;
+        min-height: 0;
+        flex: 1 1 auto;
+        order: 1;
+    }
+    .properties-panel {
+        display: none !important;
+    }
 }

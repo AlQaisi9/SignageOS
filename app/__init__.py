@@ -277,7 +277,9 @@ def create_app():
     login_manager.init_app(app)
     migrate.init_app(app, db)
     login_manager.login_view = 'auth.login'
-    login_manager.session_protection = 'strong'
+    # `strong` is too aggressive for modern browsers and device emulation because
+    # UA/client hints can shift between navigations and invalidate healthy sessions.
+    login_manager.session_protection = app.config.get('LOGIN_SESSION_PROTECTION', 'basic')
 
     @app.context_processor
     def inject_csrf_token():

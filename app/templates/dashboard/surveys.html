@@ -1,12 +1,9 @@
 {% extends "base.html" %}
+{% block page_key %}surveys{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/surveys.css') }}">{% endblock %}
+{% block page_scripts %}<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/pages/surveys.js') }}"></script>{% endblock %}
 
 {% block content %}
-<style>
-    @media (max-width: 576px) {
-        .mobile-w-100 { width: 100% !important; }
-    }
-</style>
-
 <div class="container-fluid">
     <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center mb-4 gap-3">
         <div class="text-center text-sm-start">
@@ -229,43 +226,6 @@
     </div>
     {% endif %}
 </div>
-<script nonce="{{ csp_nonce() }}">
-function switchView(view) {
-    const grid = document.getElementById('gridView');
-    const list = document.getElementById('listView');
-    const btnG = document.getElementById('btnGrid');
-    const btnL = document.getElementById('btnList');
-
-    if (view === 'grid') {
-        grid.classList.remove('d-none');
-        list.classList.add('d-none');
-        btnG.classList.replace('btn-light', 'btn-secondary');
-        btnL.classList.replace('btn-secondary', 'btn-light');
-    } else {
-        list.classList.remove('d-none');
-        grid.classList.add('d-none');
-        btnL.classList.replace('btn-light', 'btn-secondary');
-        btnG.classList.replace('btn-secondary', 'btn-light');
-    }
-}
-
-function copyLink(url) {
-    if (navigator.clipboard) {
-        navigator.clipboard.writeText(url).then(() => {
-            alert("Survey link copied to clipboard!");
-        });
-    } else {
-        // Fallback for older browsers
-        const textArea = document.createElement("textarea");
-        textArea.value = url;
-        document.body.appendChild(textArea);
-        textArea.select();
-        document.execCommand("Copy");
-        textArea.remove();
-        alert("Survey link copied to clipboard!");
-    }
-}
-</script>
 {% endblock %}
 
 

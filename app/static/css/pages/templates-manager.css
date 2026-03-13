@@ -1,0 +1,103 @@
+#gridView .template-item {
+    position: relative;
+}
+
+#gridView .template-item .card {
+    overflow: visible;
+}
+
+#gridView .template-item.dropdown-open {
+    z-index: 30;
+}
+
+#gridView .template-item .dropdown-menu {
+    z-index: 1080;
+}
+
+#templateEditorModal .modal-dialog {
+    width: min(1400px, calc(100% - 1rem));
+    max-width: min(1400px, calc(100% - 1rem));
+    height: calc(100dvh - 1rem);
+    margin: 0.5rem auto;
+}
+
+#templateEditorModal .modal-content {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-height: calc(100dvh - 1rem);
+    overflow: hidden;
+    border: 0;
+}
+
+#templateEditorModal .modal-header {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(12px);
+}
+
+.template-editor-modal-icon {
+    width: 42px;
+    height: 42px;
+}
+
+.template-editor-modal-title {
+    font-size: 1.15rem;
+}
+
+.template-editor-modal-status {
+    font-size: 0.875rem;
+}
+
+.template-editor-frame {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: #f8fafc;
+}
+
+#templateEditorModal .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.template-editor-launcher {
+    cursor: pointer;
+}
+
+@media (max-width: 991.98px) {
+    #templateEditorModal .modal-dialog {
+        width: 100%;
+        max-width: 100%;
+        height: 100dvh;
+        margin: 0;
+    }
+
+    #templateEditorModal .modal-content {
+        height: 100dvh;
+        max-height: 100dvh;
+        border-radius: 0;
+    }
+
+    #templateEditorModal .modal-header {
+        padding: 0.7rem 0.8rem;
+    }
+
+    .template-editor-modal-icon {
+        width: 34px;
+        height: 34px;
+    }
+
+    .template-editor-modal-title {
+        font-size: 0.98rem;
+        line-height: 1.15;
+    }
+
+    .template-editor-modal-status {
+        font-size: 0.73rem;
+        line-height: 1.2;
+    }
+}

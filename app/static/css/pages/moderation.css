@@ -1,0 +1,122 @@
+.queue-card {
+    border: 1px solid #e9ecef;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #fff;
+}
+
+.queue-card .card-header {
+    background: #fff;
+    border-bottom: 1px solid #edf2f7;
+    padding: 0.7rem 0.9rem;
+}
+
+.queue-card-title {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    font-size: 0.9rem;
+    line-height: 1.2;
+}
+
+.queue-card-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: rgba(13, 110, 253, 0.1);
+    color: #0d6efd;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.8rem;
+    flex-shrink: 0;
+}
+
+.queue-card-count {
+    margin-left: auto;
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+
+.queue-list .list-group-item {
+    border-color: #edf2f7;
+    padding: 0.6rem 0.75rem;
+}
+
+.queue-empty {
+    font-style: italic;
+    color: #6c757d;
+}
+
+.creator-tag {
+    font-size: 0.72rem;
+    color: #6c757d;
+}
+
+.decision-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.media-review-pane {
+    max-height: 58vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-right: 4px;
+}
+
+.category-scroll {
+    max-height: 340px;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.category-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+}
+
+.category-meta {
+    min-width: 0;
+}
+
+.media-section-title {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 1rem;
+}
+
+.media-section-divider {
+    border-top: 1px solid #e9ecef;
+    padding-top: 0.9rem;
+    margin-top: 0.4rem;
+}
+
+.media-empty-card {
+    border: 1px dashed #cfd8e3;
+    border-radius: 12px;
+    background: #f8fafc;
+    text-align: center;
+    padding: 2.4rem 1.2rem;
+}
+
+.media-empty-icon {
+    width: 62px;
+    height: 62px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 1px solid #dbe2ea;
+    color: #6b7280;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.35rem;
+    margin-bottom: 0.9rem;
+}

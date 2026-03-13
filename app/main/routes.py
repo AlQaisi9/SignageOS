@@ -74,6 +74,16 @@ DEFAULT_PAGE_SIZE = 12
 ALLOWED_USER_ROLES = {'uploader', 'dept_admin', 'super_admin'}
 
 
+def _otp_enabled():
+    return bool(current_app.config.get('OTP_ENABLED', True))
+
+
+def _clear_profile_otp_state():
+    session.pop('profile_password_otp_pending', None)
+    session.pop('profile_backup_codes_otp_pending', None)
+    session.pop('profile_2fa_disable_otp_pending', None)
+
+
 def hash_password_secure(password: str) -> str:
     return generate_password_hash(password, method='scrypt')
 
@@ -2926,11 +2936,16 @@ def create_template():
     name = request.form.get('name', 'Untitled Template')
     width = request.form.get('width', 1920, type=int)
     height = request.form.get('height', 1080, type=int)
+    embedded_mode = request.form.get('embedded') == '1'
     dept_id = current_user.department_id if current_user.role != 'super_admin' else None
-    
+
     new_template = Template(
-        name=name, width=width, height=height, layout_json=[],
-        department_id=dept_id, created_by=current_user.id
+        name=name,
+        width=width,
+        height=height,
+        layout_json=[],
+        department_id=dept_id,
+        created_by=current_user.id
     )
     db.session.add(new_template)
     db.session.commit()
@@ -2942,13 +2957,25 @@ def create_template():
     else:
         socketio.emit('update_moderation_count')
         flash(f"Template '{new_template.name}' submitted for moderation approval.", "info")
+    if embedded_mode:
+        return jsonify({
+            'status': 'success',
+            'template': {
+                'id': new_template.id,
+                'name': new_template.name,
+                'width': new_template.width,
+                'height': new_template.height,
+            },
+            'edit_url': url_for('main.edit_template', id=new_template.id, embedded=1)
+        })
     return redirect(url_for('main.edit_template', id=new_template.id))
 
 @main_bp.route('/templates/edit/<int:id>')
 @login_required
 def edit_template(id):
     template = get_authorized_templates().filter_by(id=id).first_or_404()
-    return render_template('dashboard/template_editor.html', template=template)
+    embedded_mode = request.args.get('embedded') == '1'
+    return render_template('dashboard/template_editor.html', template=template, embedded_mode=embedded_mode)
 
 @main_bp.route('/api/templates/save/<int:id>', methods=['POST'])
 @login_required
@@ -2974,7 +3001,16 @@ def save_template_api(id):
             db.session.commit()
             audit_action('template.save', details={'template_id': template.id, 'name': template.name})
             socketio.emit('playlist_update')
-            return jsonify({'status': 'success', 'message': 'Template saved successfully'})
+            return jsonify({
+                'status': 'success',
+                'message': 'Template saved successfully',
+                'template': {
+                    'id': template.id,
+                    'name': template.name,
+                    'width': template.width,
+                    'height': template.height,
+                }
+            })
             
         return jsonify({'status': 'error', 'message': 'Invalid payload data'}), 400
         
@@ -3101,14 +3137,30 @@ def upload_template_async(id):
 @login_required
 def duplicate_template(id):
     original = get_authorized_templates().filter_by(id=id).first_or_404()
+    embedded_mode = request.form.get('embedded') == '1'
     new_template = Template(
-        name=f"Copy of {original.name}", width=original.width, height=original.height,
-        layout_json=original.layout_json, department_id=original.department_id, created_by=current_user.id
+        name=f"Copy of {original.name}",
+        width=original.width,
+        height=original.height,
+        layout_json=original.layout_json,
+        department_id=original.department_id,
+        created_by=current_user.id
     )
     db.session.add(new_template)
     db.session.commit()
     audit_action('template.duplicate', details={'source_template_id': original.id, 'new_template_id': new_template.id})
     flash("Template duplicated successfully.", "success")
+    if embedded_mode:
+        return jsonify({
+            'status': 'success',
+            'template': {
+                'id': new_template.id,
+                'name': new_template.name,
+                'width': new_template.width,
+                'height': new_template.height,
+            },
+            'edit_url': url_for('main.edit_template', id=new_template.id, embedded=1)
+        })
     return redirect(url_for('main.templates_view'))
 
 @main_bp.route('/templates/delete/<int:id>', methods=['POST'])
@@ -3442,9 +3494,12 @@ def update_user(id):
 @main_bp.route('/profile', methods=['GET'])
 @login_required
 def profile_view():
-    otp_pending = bool(session.pop('profile_password_otp_pending', None))
-    backup_codes_otp_pending = bool(session.pop('profile_backup_codes_otp_pending', None))
-    two_factor_disable_otp_pending = bool(session.pop('profile_2fa_disable_otp_pending', None))
+    otp_enabled = _otp_enabled()
+    otp_pending = bool(session.pop('profile_password_otp_pending', None)) if otp_enabled else False
+    backup_codes_otp_pending = bool(session.pop('profile_backup_codes_otp_pending', None)) if otp_enabled else False
+    two_factor_disable_otp_pending = bool(session.pop('profile_2fa_disable_otp_pending', None)) if otp_enabled else False
+    if not otp_enabled:
+        _clear_profile_otp_state()
     backup_summary = get_backup_code_summary(current_user.id)
     fresh_backup_codes = session.pop('fresh_backup_codes', None)
     notification_settings = get_notification_settings_for_user(current_user.id)
@@ -3460,6 +3515,7 @@ def profile_view():
         fresh_backup_codes=fresh_backup_codes,
         notification_settings=notification_settings,
         active_tab=active_tab,
+        otp_enabled=otp_enabled,
     )
 
 
@@ -3470,12 +3526,6 @@ def profile_request_password_change():
     new_password = request.form.get('new_password') or ''
     confirm_new_password = request.form.get('confirm_new_password') or ''
 
-    if not current_user.email:
-        flash("Your account has no email configured. Contact administrator.", "danger")
-        return redirect(url_for('main.profile_view', tab='security'))
-    if not is_valid_email(current_user.email):
-        flash("Your account email is invalid. Contact administrator.", "danger")
-        return redirect(url_for('main.profile_view', tab='security'))
     if not check_password_hash(current_user.password_hash or '', old_password):
         flash("Old password is incorrect.", "danger")
         return redirect(url_for('main.profile_view', tab='security'))
@@ -3491,6 +3541,22 @@ def profile_request_password_change():
         flash(password_error, "danger")
         return redirect(url_for('main.profile_view', tab='security'))
 
+    new_password_hash = hash_password_secure(new_password)
+    if not _otp_enabled():
+        current_user.password_hash = new_password_hash
+        db.session.commit()
+        _clear_profile_otp_state()
+        flash("Password updated successfully.", "success")
+        audit_action('auth.password_changed', details={'user_id': current_user.id, 'otp_enabled': False})
+        return redirect(url_for('main.profile_view', tab='security'))
+
+    if not current_user.email:
+        flash("Your account has no email configured. Contact administrator.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+    if not is_valid_email(current_user.email):
+        flash("Your account email is invalid. Contact administrator.", "danger")
+        return redirect(url_for('main.profile_view', tab='security'))
+
     ip = (request.remote_addr or '').strip() or 'unknown'
     allowed, message = check_otp_resend_rate_limit(ip, current_user.id, 'password_change_resend')
     if not allowed:
@@ -3499,7 +3565,6 @@ def profile_request_password_change():
         audit_action('auth.password_change_otp_resend_rate_limited', details={'user_id': current_user.id}, status_code=429)
         return redirect(url_for('main.profile_view', tab='security'))
 
-    new_password_hash = hash_password_secure(new_password)
     otp_code, _ = issue_otp_challenge(
         current_user.id,
         'password_change',
@@ -3535,6 +3600,10 @@ def profile_request_password_change():
 @main_bp.route('/profile/password/confirm', methods=['POST'])
 @login_required
 def profile_confirm_password_change():
+    if not _otp_enabled():
+        _clear_profile_otp_state()
+        return redirect(url_for('main.profile_view', tab='security'))
+
     ip = (request.remote_addr or '').strip() or 'unknown'
     allowed, message = check_otp_verify_rate_limit(ip, current_user.id, 'password_change_verify')
     if not allowed:
@@ -3570,6 +3639,9 @@ def profile_confirm_password_change():
 @main_bp.route('/profile/2fa/enable', methods=['POST'])
 @login_required
 def profile_enable_two_factor():
+    if not _otp_enabled():
+        return redirect(url_for('main.profile_view', tab='security'))
+
     if bool(current_user.two_factor_enabled):
         flash("Two-factor authentication is already enabled.", "info")
         return redirect(url_for('main.profile_view', tab='security'))
@@ -3587,6 +3659,9 @@ def profile_enable_two_factor():
 def profile_request_disable_two_factor():
     if not bool(current_user.two_factor_enabled):
         flash("Two-factor authentication is already disabled.", "info")
+        return redirect(url_for('main.profile_view', tab='security'))
+    if not _otp_enabled():
+        _clear_profile_otp_state()
         return redirect(url_for('main.profile_view', tab='security'))
     if not current_user.email:
         flash("Your account has no email configured. Contact administrator.", "danger")
@@ -3634,6 +3709,10 @@ def profile_request_disable_two_factor():
 @main_bp.route('/profile/2fa/disable/confirm', methods=['POST'])
 @login_required
 def profile_confirm_disable_two_factor():
+    if not _otp_enabled():
+        _clear_profile_otp_state()
+        return redirect(url_for('main.profile_view', tab='security'))
+
     ip = (request.remote_addr or '').strip() or 'unknown'
     allowed, message = check_otp_verify_rate_limit(ip, current_user.id, 'two_factor_disable_verify')
     if not allowed:
@@ -3663,6 +3742,10 @@ def profile_confirm_disable_two_factor():
 @main_bp.route('/profile/backup-codes/generate', methods=['POST'])
 @login_required
 def profile_generate_backup_codes():
+    if not _otp_enabled():
+        _clear_profile_otp_state()
+        return redirect(url_for('main.profile_view', tab='security'))
+
     if not current_user.email:
         flash("Your account has no email configured. Contact administrator.", "danger")
         return redirect(url_for('main.profile_view', tab='security'))
@@ -3712,6 +3795,10 @@ def profile_generate_backup_codes():
 @main_bp.route('/profile/backup-codes/regenerate', methods=['POST'])
 @login_required
 def profile_regenerate_backup_codes():
+    if not _otp_enabled():
+        _clear_profile_otp_state()
+        return redirect(url_for('main.profile_view', tab='security'))
+
     if not current_user.email:
         flash("Your account has no email configured. Contact administrator.", "danger")
         return redirect(url_for('main.profile_view', tab='security'))
@@ -3761,6 +3848,10 @@ def profile_regenerate_backup_codes():
 @main_bp.route('/profile/backup-codes/confirm', methods=['POST'])
 @login_required
 def profile_confirm_backup_codes():
+    if not _otp_enabled():
+        _clear_profile_otp_state()
+        return redirect(url_for('main.profile_view', tab='security'))
+
     ip = (request.remote_addr or '').strip() or 'unknown'
     allowed, message = check_otp_verify_rate_limit(ip, current_user.id, 'backup_codes_verify')
     if not allowed:

@@ -1,7 +1,17 @@
 {% extends "base.html" %}
+{% block page_key %}musicSequenceManage{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/music-sequence-manage.css') }}">{% endblock %}
+{% block page_scripts %}
+<script nonce="{{ csp_nonce() }}" src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
+<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/audio_wave_shared.js') }}"></script>
+<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/pages/music-sequence-manage.js') }}"></script>
+{% endblock %}
 
 {% block content %}
-<div class="container-fluid h-100 d-flex flex-column">
+<div id="musicSequenceManageRoot"
+     class="container-fluid h-100 d-flex flex-column"
+     data-sequence-id="{{ sequence.id }}"
+     data-sequences-url="{{ url_for('main.music_sequences_view') }}">
     <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
             <h2 class="fw-bold m-0"><i class="fas fa-music text-primary me-2"></i>Edit Audio Sequence</h2>
@@ -85,7 +95,10 @@
                 <div class="card-body overflow-auto bg-white p-3" style="max-height: 70vh;">
                     <div class="row g-2" id="mediaGrid">
                         {% for m in media %}
-                        <div class="col-6 col-lg-4 media-card" data-name="{{ m.name|lower }}" data-id="{{ m.id }}">
+                        <div class="col-6 col-lg-4 media-card"
+                             data-name="{{ m.name|lower }}"
+                             data-id="{{ m.id }}"
+                             data-url="{{ r2_domain }}/{{ m.filename }}">
                             <div class="card h-100 border hover-border-primary">
                                 <div class="ratio ratio-16x9 bg-light border-bottom rounded-top overflow-hidden preview-trigger audio-card-preview" data-csp-onclick="openAudioLibraryPreview(event, {{ m.id }})" title="Open Preview">
                                     <canvas class="music-wave-canvas audio-wave-canvas w-100 h-100" data-media-id="{{ m.id }}" data-wave-height="88" height="88"></canvas>
@@ -212,9 +225,6 @@
     </div>
 </div>
 
-<script nonce="{{ csp_nonce() }}" src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
-<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/audio_wave_shared.js') }}"></script>
-<script nonce="{{ csp_nonce() }}">
 const sequenceId = {{ sequence.id }};
 const mediaMap = {
 {% for m in media %}
@@ -1265,59 +1275,6 @@ new Sortable(document.getElementById('sequence-list'), {
         hasUnsavedChanges = true;
     }
 });
-</script>
-
-<style>
-.cursor-move { cursor: grab; }
-.cursor-move:active { cursor: grabbing; }
-.hover-border-primary:hover { border-color: #0d6efd !important; box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15) !important; }
-.audio-card-preview { cursor: pointer; overflow: hidden; }
-.trim-settings-shell {
-    background: linear-gradient(180deg, #f8fbff 0%, #eef5ff 100%);
-    border: 1px solid rgba(13, 110, 253, 0.2);
-}
-.trim-inline-input {
-    width: 90px;
-    font-size: 0.78rem;
-    font-weight: 600;
-    padding: 0.12rem 0.35rem;
-    border-color: rgba(13, 110, 253, 0.24);
-}
-.trim-inline-input::placeholder {
-    color: #6c757d;
-}
-.trim-wave-stage { padding-bottom: 16px; touch-action: none; user-select: none; overflow: visible; }
-.trim-handle-btn {
-    position: absolute;
-    bottom: 0;
-    transform: translateX(-50%) !important;
-    -webkit-appearance: none;
-    appearance: none;
-    border: 0;
-    background: transparent;
-    color: #0d6efd;
-    font-size: 1.05rem;
-    width: 18px;
-    height: 16px;
-    padding: 0;
-    line-height: 1;
-    cursor: ew-resize;
-    z-index: 4;
-    filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.45));
-}
-.trim-handle-btn:active { transform: translateX(-50%) !important; }
-.trim-play-icon-btn { width: 2rem; min-width: 2rem; }
-.trim-handle-btn:focus-visible {
-    outline: 2px solid rgba(13, 110, 253, 0.6);
-    border-radius: 0.25rem;
-}
-#trackWaveformCanvas,
-.music-wave-canvas,
-#audioLibraryPreviewWaveform {
-    cursor: pointer;
-    touch-action: none;
-}
-</style>
 {% endblock %}
 
 

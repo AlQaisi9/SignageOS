@@ -6,35 +6,61 @@ const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribut
 let libraryAudioPreviewState = null;
 let stopLibraryAudioPreviewLoop = null;
 let libraryAudioPreviewToken = 0;
+let libraryPageInitialized = false;
 
-document.addEventListener('DOMContentLoaded', () => {
-    const savedView = localStorage.getItem('libraryView') || 'grid';
-    switchView(savedView);
+function getLibraryRoot() {
+    return document.getElementById('libraryRoot');
+}
+
+function getCurrentFolderId() {
+    const root = getLibraryRoot();
+    return (root && root.dataset && root.dataset.currentFolderId) ? root.dataset.currentFolderId : '';
+}
+
+function getExistingMediaObjects() {
+    const nodes = document.querySelectorAll('[data-media-id][data-media-name]');
+    const seen = new Set();
+    const items = [];
+    nodes.forEach((node) => {
+        const id = Number(node.dataset.mediaId);
+        const name = (node.dataset.mediaName || '').trim();
+        if (!id || !name || seen.has(id)) return;
+        seen.add(id);
+        items.push({ id, name });
+    });
+    return items;
+}
+
+function runLibraryInitialRender() {
+    window.initDashboardViewPreference({
+        storageKey: 'libraryView',
+        defaultView: 'grid',
+        afterSwitch: () => {
+            setTimeout(renderLibraryAudioWaveforms, 50);
+            setTimeout(renderWebCardPreviews, 50);
+        }
+    });
     renderLibraryAudioWaveforms();
     renderWebCardPreviews();
     setTimeout(renderLibraryAudioWaveforms, 180);
     setTimeout(renderWebCardPreviews, 180);
-});
-window.addEventListener('load', () => {
+}
+
+function scheduleLibraryLoadRender() {
     setTimeout(renderLibraryAudioWaveforms, 120);
     setTimeout(renderWebCardPreviews, 120);
-});
+}
 
 // --- 2. VIEW & SELECTION ---
 function switchView(view) {
-    localStorage.setItem('libraryView', view);
-    const grid = document.getElementById('gridView'), list = document.getElementById('listView');
-    const btnG = document.getElementById('btnGrid'), btnL = document.getElementById('btnList');
-
-    if (view === 'grid') {
-        grid.classList.remove('d-none'); list.classList.add('d-none');
-        btnG.classList.replace('btn-light', 'btn-secondary'); btnL.classList.replace('btn-secondary', 'btn-light');
-    } else {
-        list.classList.remove('d-none'); grid.classList.add('d-none');
-        btnL.classList.replace('btn-light', 'btn-secondary'); btnG.classList.replace('btn-secondary', 'btn-light');
-    }
-    setTimeout(renderLibraryAudioWaveforms, 50);
-    setTimeout(renderWebCardPreviews, 50);
+    return window.applyDashboardViewPreference(view, {
+        storageKey: 'libraryView',
+        defaultView: 'grid',
+        afterSwitch: () => {
+            setTimeout(renderLibraryAudioWaveforms, 50);
+            setTimeout(renderWebCardPreviews, 50);
+        }
+    });
 }
 
 function toggleSelect(id) {
@@ -66,7 +92,7 @@ async function handleRealUpload(event) {
     event.preventDefault();
     const form = event.target;
     const fileInput = document.getElementById('modalFileInput');
-    const folderId = window.currentFolderId || '';
+    const folderId = getCurrentFolderId();
     const btn = document.getElementById('btnUpload');
     
     const progressContainer = document.getElementById('uploadProgressContainer');
@@ -87,7 +113,7 @@ async function handleRealUpload(event) {
         const res = await fetch(fetchUrl);
         currentMediaList = await res.json();
     } catch (e) { 
-        currentMediaList = window.existingMediaObjects || []; 
+        currentMediaList = getExistingMediaObjects();
     }
 
     // STEP 2: Process Files
@@ -213,7 +239,7 @@ async function handleMoveSubmit(event) {
         const idsToMove = new Set(selectedIds);
 
         for (const id of selectedIds) {
-            const sourceItem = (window.existingMediaObjects || []).find(m => m.id === id);
+            const sourceItem = getExistingMediaObjects().find(m => m.id === id);
             if (!sourceItem) continue;
 
             const conflict = targetFiles.find(t => t.name.toLowerCase() === sourceItem.name.toLowerCase() && t.id !== sourceItem.id);
@@ -306,7 +332,7 @@ function handleRenameSubmit(event) {
     input.value = newName;
 
     const currentId = parseInt(document.getElementById('renameForm').action.split('/').pop());
-    const conflict = (window.existingMediaObjects || []).find(m => m.name.toLowerCase() === newName.toLowerCase() && m.id !== currentId);
+    const conflict = getExistingMediaObjects().find(m => m.name.toLowerCase() === newName.toLowerCase() && m.id !== currentId);
 
     if (conflict) {
         event.preventDefault();
@@ -898,60 +924,89 @@ async function openAudioLibraryPreviewModal(event, url, title) {
     };
 }
 
-const audioLibraryPreviewModalEl = document.getElementById('audioLibraryPreviewModal');
-if (audioLibraryPreviewModalEl) {
-    audioLibraryPreviewModalEl.addEventListener('hidden.bs.modal', () => {
-        libraryAudioPreviewToken += 1;
-        stopAudioLibraryPreview(true);
-    });
-}
-const audioLibraryPreviewPlayBtn = document.getElementById('audioLibraryPreviewPlayBtn');
-if (audioLibraryPreviewPlayBtn) {
-    audioLibraryPreviewPlayBtn.addEventListener('click', (evt) => {
-        evt.preventDefault();
-        toggleAudioLibraryPreviewPlayback();
-    });
-}
-const audioLibraryPreviewCanvas = document.getElementById('audioLibraryPreviewWaveform');
-if (audioLibraryPreviewCanvas) {
-    const seekAudioPreview = async (evt) => {
-        if (!libraryAudioPreviewState || !window.AudioWaveShared) return;
-        const state = libraryAudioPreviewState;
-        const rect = state.canvas.getBoundingClientRect();
-        const ratio = Math.min(1, Math.max(0, (evt.clientX - rect.left) / Math.max(rect.width, 1)));
-        const target = state.timeline.ratioToMediaTime(ratio);
-        await window.AudioWaveShared.seekTo(state.audio, target);
-        drawAudioLibraryPreviewFrame();
-    };
-    audioLibraryPreviewCanvas.addEventListener('mousedown', (evt) => { seekAudioPreview(evt); });
-    audioLibraryPreviewCanvas.addEventListener('mousemove', (evt) => {
-        if (evt.buttons === 1) seekAudioPreview(evt);
-    });
-    audioLibraryPreviewCanvas.addEventListener('touchstart', (evt) => {
-        const touch = evt.touches && evt.touches[0];
-        if (!touch) return;
-        seekAudioPreview(touch);
-    }, { passive: true });
-    audioLibraryPreviewCanvas.addEventListener('touchmove', (evt) => {
-        const touch = evt.touches && evt.touches[0];
-        if (!touch) return;
-        seekAudioPreview(touch);
-    }, { passive: true });
-}
-
-// Global Drag & Drop
-const globalOverlay = document.getElementById('globalDropOverlay');
-const modalInput = document.getElementById('modalFileInput');
-let dragCounter = 0;
-
-window.addEventListener('dragenter', (e) => { e.preventDefault(); dragCounter++; globalOverlay.classList.remove('d-none'); });
-window.addEventListener('dragleave', (e) => { dragCounter--; if (dragCounter === 0) globalOverlay.classList.add('d-none'); });
-window.addEventListener('dragover', (e) => e.preventDefault());
-window.addEventListener('drop', (e) => {
-    e.preventDefault(); dragCounter = 0; globalOverlay.classList.add('d-none');
-    if (e.dataTransfer && e.dataTransfer.files.length > 0) {
-        modalInput.files = e.dataTransfer.files;
-        handleFileSelect(modalInput);
-        bootstrap.Modal.getOrCreateInstance(document.getElementById('uploadModal')).show();
+function bindLibraryPreviewAndDropHandlers() {
+    const audioLibraryPreviewModalEl = document.getElementById('audioLibraryPreviewModal');
+    if (audioLibraryPreviewModalEl) {
+        audioLibraryPreviewModalEl.addEventListener('hidden.bs.modal', () => {
+            libraryAudioPreviewToken += 1;
+            stopAudioLibraryPreview(true);
+        });
     }
-});
+
+    const audioLibraryPreviewPlayBtn = document.getElementById('audioLibraryPreviewPlayBtn');
+    if (audioLibraryPreviewPlayBtn) {
+        audioLibraryPreviewPlayBtn.addEventListener('click', (evt) => {
+            evt.preventDefault();
+            toggleAudioLibraryPreviewPlayback();
+        });
+    }
+
+    const audioLibraryPreviewCanvas = document.getElementById('audioLibraryPreviewWaveform');
+    if (audioLibraryPreviewCanvas) {
+        const seekAudioPreview = async (evt) => {
+            if (!libraryAudioPreviewState || !window.AudioWaveShared) return;
+            const state = libraryAudioPreviewState;
+            const rect = state.canvas.getBoundingClientRect();
+            const ratio = Math.min(1, Math.max(0, (evt.clientX - rect.left) / Math.max(rect.width, 1)));
+            const target = state.timeline.ratioToMediaTime(ratio);
+            await window.AudioWaveShared.seekTo(state.audio, target);
+            drawAudioLibraryPreviewFrame();
+        };
+        audioLibraryPreviewCanvas.addEventListener('mousedown', (evt) => { seekAudioPreview(evt); });
+        audioLibraryPreviewCanvas.addEventListener('mousemove', (evt) => {
+            if (evt.buttons === 1) seekAudioPreview(evt);
+        });
+        audioLibraryPreviewCanvas.addEventListener('touchstart', (evt) => {
+            const touch = evt.touches && evt.touches[0];
+            if (!touch) return;
+            seekAudioPreview(touch);
+        }, { passive: true });
+        audioLibraryPreviewCanvas.addEventListener('touchmove', (evt) => {
+            const touch = evt.touches && evt.touches[0];
+            if (!touch) return;
+            seekAudioPreview(touch);
+        }, { passive: true });
+    }
+
+    // Global drag and drop upload.
+    const globalOverlay = document.getElementById('globalDropOverlay');
+    const modalInput = document.getElementById('modalFileInput');
+    if (!globalOverlay || !modalInput) return;
+    let dragCounter = 0;
+
+    window.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        dragCounter += 1;
+        globalOverlay.classList.remove('d-none');
+    });
+    window.addEventListener('dragleave', (e) => {
+        dragCounter -= 1;
+        if (dragCounter === 0) globalOverlay.classList.add('d-none');
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragCounter = 0;
+        globalOverlay.classList.add('d-none');
+        if (e.dataTransfer && e.dataTransfer.files.length > 0) {
+            modalInput.files = e.dataTransfer.files;
+            handleFileSelect(modalInput);
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('uploadModal')).show();
+        }
+    });
+}
+
+function initLibraryPage() {
+    if (libraryPageInitialized) return;
+    if (!getLibraryRoot()) return;
+    libraryPageInitialized = true;
+    runLibraryInitialRender();
+    bindLibraryPreviewAndDropHandlers();
+    window.addEventListener('load', scheduleLibraryLoadRender, { once: true });
+}
+
+if (window.SignageOSApp) {
+    window.SignageOSApp.pages.library = { init: initLibraryPage };
+}
+
+document.addEventListener('DOMContentLoaded', initLibraryPage);

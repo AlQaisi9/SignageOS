@@ -1,0 +1,22 @@
+.cursor-move {
+    cursor: grab;
+}
+
+.cursor-move:active {
+    cursor: grabbing;
+}
+
+.hover-border-primary:hover {
+    border-color: #0d6efd !important;
+    box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15) !important;
+}
+
+.hover-border-success:hover {
+    border-color: #198754 !important;
+    box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15) !important;
+}
+
+.hover-border-warning:hover {
+    border-color: #ffc107 !important;
+    box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15) !important;
+}

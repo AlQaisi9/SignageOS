@@ -2,8 +2,8 @@ import os
 from dotenv import load_dotenv
 from urllib.parse import urlparse
 
-# Load the .env file
-load_dotenv()
+# Load the .env file and let local .env values win in development sessions.
+load_dotenv(override=True)
 
 def _env_str(key, default=''):
     value = os.environ.get(key)
@@ -57,6 +57,7 @@ class Config:
     REMEMBER_COOKIE_HTTPONLY = _env_bool('REMEMBER_COOKIE_HTTPONLY', True)
     REMEMBER_COOKIE_SAMESITE = _env_str('REMEMBER_COOKIE_SAMESITE', 'Lax')
     REMEMBER_COOKIE_SECURE = _env_bool('REMEMBER_COOKIE_SECURE', ENV == 'production')
+    LOGIN_SESSION_PROTECTION = _env_str('LOGIN_SESSION_PROTECTION', 'basic')
 
     # Reverse proxy headers
     TRUST_PROXY_HEADERS = _env_bool('TRUST_PROXY_HEADERS', ENV == 'production')
@@ -85,6 +86,7 @@ class Config:
         'RECAPTCHA_ENABLED',
         bool(RECAPTCHA_SITE_KEY and RECAPTCHA_SECRET_KEY)
     )
+    OTP_ENABLED = _env_bool('OTP_ENABLED', True)
     OTP_CODE_TTL_MINUTES = _env_int('OTP_CODE_TTL_MINUTES', 10)
     OTP_MAX_ATTEMPTS = _env_int('OTP_MAX_ATTEMPTS', 5)
     BACKUP_CODE_COUNT = _env_int('BACKUP_CODE_COUNT', 10)

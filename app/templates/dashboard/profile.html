@@ -1,156 +1,9 @@
 {% extends "base.html" %}
+{% block page_key %}profile{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/profile.css') }}">{% endblock %}
+{% block page_scripts %}<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/pages/profile.js') }}"></script>{% endblock %}
 
 {% block content %}
-<style>
-    .profile-kv {
-        background: #fff;
-        border: 1px solid #eef1f4;
-        border-radius: 0.75rem;
-        padding: 0.75rem 0.85rem;
-    }
-    .profile-kv-label {
-        font-size: 0.72rem;
-        color: #6c757d;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        margin-bottom: 0.25rem;
-    }
-    .profile-kv-value {
-        font-weight: 700;
-        color: #212529;
-        margin: 0;
-        word-break: break-word;
-    }
-    .profile-tabs-wrap {
-        border: 1px solid #eef1f4;
-        border-radius: 0.75rem;
-        background: #fff;
-        padding: 0.4rem;
-    }
-    .profile-tabs-wrap .nav-pills .nav-link {
-        border-radius: 0.55rem;
-        color: #475569;
-        font-weight: 600;
-    }
-    .profile-tabs-wrap .nav {
-        flex-wrap: nowrap;
-        gap: 0.35rem;
-    }
-    .profile-tabs-wrap .nav-item {
-        flex: 0 0 auto;
-    }
-    .profile-tabs-wrap .nav-pills .nav-link.active {
-        background-color: #e7f1ff;
-        color: #0d6efd;
-    }
-    .notify-shell {
-        border: 1px solid #eef1f4;
-        border-radius: 0.85rem;
-        background: #f8fafc;
-        padding: 0.75rem;
-    }
-    .notify-row {
-        border: 1px solid #e9edf3;
-        border-radius: 0.8rem;
-        background: #fff;
-        padding: 0.9rem;
-    }
-    .notify-row + .notify-row {
-        margin-top: 0.6rem;
-    }
-    .notify-meta {
-        min-width: 0;
-    }
-    .notify-icon {
-        width: 2rem;
-        height: 2rem;
-        border-radius: 999px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        background: rgba(13, 110, 253, 0.1);
-        color: #0d6efd;
-        flex-shrink: 0;
-        font-size: 0.85rem;
-    }
-    .notify-title {
-        font-size: 0.95rem;
-        font-weight: 700;
-        color: #111827;
-        margin: 0;
-    }
-    .notify-desc {
-        font-size: 0.8rem;
-        color: #6b7280;
-        margin: 0.1rem 0 0 0;
-    }
-    .notify-choice-grid {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 0.35rem;
-    }
-    .notify-choice input[type="radio"] {
-        position: absolute;
-        opacity: 0;
-        pointer-events: none;
-    }
-    .notify-choice-label {
-        display: block;
-        border: 1px solid #dbe3ea;
-        border-radius: 0.6rem;
-        background: #fff;
-        text-align: center;
-        color: #475569;
-        font-size: 0.78rem;
-        font-weight: 600;
-        line-height: 1.1;
-        padding: 0.42rem 0.3rem;
-        cursor: pointer;
-        transition: all 0.15s ease;
-        user-select: none;
-    }
-    .notify-choice input[type="radio"]:checked + .notify-choice-label {
-        border-color: #0d6efd;
-        color: #0d6efd;
-        background: #e7f1ff;
-        box-shadow: 0 0 0 1px rgba(13, 110, 253, 0.2);
-    }
-    @media (max-width: 768px) {
-        .profile-tabs-wrap .nav-item {
-            flex: 1 1 0;
-        }
-        .profile-tabs-wrap .nav-link {
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            padding: 0.55rem 0.35rem;
-            font-size: 0.78rem;
-            gap: 0.3rem;
-        }
-        .profile-tabs-wrap .tab-label {
-            display: inline;
-            font-size: 0.72rem;
-            font-weight: 600;
-            line-height: 1;
-        }
-        .profile-tabs-wrap .tab-icon {
-            margin-right: 0 !important;
-            font-size: 0.8rem;
-        }
-        .notify-row {
-            padding: 0.8rem;
-        }
-        .notify-choice-grid {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 0.3rem;
-            margin-top: 0.55rem;
-        }
-        .notify-choice-label {
-            font-size: 0.76rem;
-            padding: 0.4rem 0.25rem;
-        }
-    }
-</style>
 
 <div class="container-fluid">
     <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center mb-4 gap-3">
@@ -247,10 +100,16 @@
                     <div class="card border-0 shadow-sm">
                         <div class="card-header py-3 d-flex justify-content-between align-items-center">
                             <h6 class="fw-bold m-0">Password Security</h6>
+                            {% if otp_enabled %}
                             <span class="badge bg-light text-dark border">2-Step Confirmation</span>
+                            {% endif %}
                         </div>
                         <div class="card-body">
+                            {% if otp_enabled %}
                             <p class="text-muted small mb-3">Submit your new password, then confirm with the OTP sent to your email.</p>
+                            {% else %}
+                            <p class="text-muted small mb-3">Update your account password.</p>
+                            {% endif %}
                             <form action="{{ url_for('main.profile_request_password_change') }}" method="POST">
                                 <div class="mb-3">
                                     <label class="form-label fw-semibold">Current Password</label>
@@ -274,6 +133,7 @@
                         </div>
                     </div>
 
+                    {% if otp_enabled %}
                     <div class="card border-0 shadow-sm mt-4">
                         <div class="card-header py-3 d-flex justify-content-between align-items-center">
                             <h6 class="fw-bold m-0">Two-Factor Authentication</h6>
@@ -301,7 +161,9 @@
                             {% endif %}
                         </div>
                     </div>
+                    {% endif %}
 
+                    {% if otp_enabled %}
                     <div class="card border-0 shadow-sm mt-4">
                         <div class="card-header py-3 d-flex justify-content-between align-items-center">
                             <h6 class="fw-bold m-0">Backup Recovery Codes</h6>
@@ -351,6 +213,7 @@
                             {% endif %}
                         </div>
                     </div>
+                    {% endif %}
                 </div>
             </div>
         </div>
@@ -428,96 +291,13 @@
     </div>
 </div>
 
-{% if otp_pending %}
-<script nonce="{{ csp_nonce() }}">
-    document.addEventListener('DOMContentLoaded', function () {
-        if (typeof window.openGlobalOtpModal !== 'function') return;
-        window.openGlobalOtpModal({
-            action: "{{ url_for('main.profile_confirm_password_change') }}",
-            title: "Verify OTP",
-            description: "Enter the 6-digit code sent to your email to complete password change.",
-            submitText: "Confirm Change",
-            hint: "Didn't receive a code? Submit password change again to send a new OTP.",
-            iconClass: "fa-shield-alt"
-        });
-    });
-</script>
-{% endif %}
-{% if backup_codes_otp_pending %}
-<script nonce="{{ csp_nonce() }}">
-    document.addEventListener('DOMContentLoaded', function () {
-        if (typeof window.openGlobalOtpModal !== 'function') return;
-        window.openGlobalOtpModal({
-            action: "{{ url_for('main.profile_confirm_backup_codes') }}",
-            title: "Verify Backup Codes Action",
-            description: "Enter the 6-digit OTP sent to your email to continue.",
-            submitText: "Confirm",
-            iconClass: "fa-key"
-        });
-    });
-</script>
-{% endif %}
-{% if two_factor_disable_otp_pending %}
-<script nonce="{{ csp_nonce() }}">
-    document.addEventListener('DOMContentLoaded', function () {
-        if (typeof window.openGlobalOtpModal !== 'function') return;
-        window.openGlobalOtpModal({
-            action: "{{ url_for('main.profile_confirm_disable_two_factor') }}",
-            title: "Disable Two-Factor Authentication",
-            description: "Enter the 6-digit OTP sent to your email to turn off 2FA.",
-            submitText: "Disable 2FA",
-            hint: "If you did not receive it, submit the Turn Off 2FA request again.",
-            iconClass: "fa-user-shield"
-        });
-    });
-</script>
-{% endif %}
-{% if fresh_backup_codes %}
-<script nonce="{{ csp_nonce() }}">
-    document.addEventListener('DOMContentLoaded', function () {
-        var textarea = document.getElementById('freshBackupCodes');
-        var copyBtn = document.getElementById('copyBackupCodesBtn');
-        var downloadBtn = document.getElementById('downloadBackupCodesBtn');
-        if (!textarea) return;
-
-        if (copyBtn) {
-            copyBtn.addEventListener('click', function () {
-                navigator.clipboard.writeText(textarea.value || '');
-            });
-        }
-
-        if (downloadBtn) {
-            downloadBtn.addEventListener('click', function () {
-                var blob = new Blob([textarea.value || ''], { type: 'text/plain;charset=utf-8' });
-                var link = document.createElement('a');
-                link.href = URL.createObjectURL(blob);
-                link.download = 'signageos-backup-codes.txt';
-                link.click();
-                URL.revokeObjectURL(link.href);
-            });
-        }
-    });
-</script>
-{% endif %}
-<script nonce="{{ csp_nonce() }}">
-    document.addEventListener('DOMContentLoaded', function () {
-        var resetBtn = document.getElementById('resetNotifyDefaultsBtn');
-        if (!resetBtn) return;
-        resetBtn.addEventListener('click', function () {
-            var groups = new Set();
-            document.querySelectorAll('[name^="notify_"]').forEach(function (input) {
-                groups.add(input.getAttribute('name'));
-            });
-            groups.forEach(function (groupName) {
-                var first = document.querySelector('input[name="' + groupName + '"]');
-                if (!first) return;
-                var defaultValue = first.getAttribute('data-default');
-                if (!defaultValue) return;
-                var target = document.querySelector('input[name="' + groupName + '"][value="' + defaultValue + '"]');
-                if (target) target.checked = true;
-            });
-        });
-    });
-</script>
+{% set profile_pending_type = 'password' if otp_pending else ('backup' if backup_codes_otp_pending else ('disable2fa' if two_factor_disable_otp_pending else '')) %}
+<div id="profileOtpConfig"
+     class="d-none"
+     data-pending-type="{{ profile_pending_type }}"
+     data-password-action="{{ url_for('main.profile_confirm_password_change') }}"
+     data-backup-action="{{ url_for('main.profile_confirm_backup_codes') }}"
+     data-disable2fa-action="{{ url_for('main.profile_confirm_disable_two_factor') }}">
+</div>
 {% endblock %}
 

@@ -1,7 +1,16 @@
 {% extends "base.html" %}
+{% block page_key %}playlistManage{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/playlist-manage.css') }}">{% endblock %}
+{% block page_scripts %}
+<script nonce="{{ csp_nonce() }}" src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
+<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/pages/playlist-manage.js') }}"></script>
+{% endblock %}
 
 {% block content %}
-<div class="container-fluid h-100 d-flex flex-column">
+<div id="playlistManageRoot"
+     class="container-fluid h-100 d-flex flex-column"
+     data-playlist-id="{{ playlist.id }}"
+     data-playlists-url="{{ url_for('main.playlists_view') }}">
     
     <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
@@ -309,9 +318,6 @@
     </div>
 </div>
 
-<script nonce="{{ csp_nonce() }}" src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
-
-<script nonce="{{ csp_nonce() }}">
     const playlistId = {{ playlist.id }};
     let selectedMediaId = null;
     let selectedSurveyId = null;
@@ -743,15 +749,6 @@
             hasUnsavedChanges = true;
         }
     });
-</script>
-
-<style>
-    .cursor-move { cursor: grab; }
-    .cursor-move:active { cursor: grabbing; }
-    .hover-border-primary:hover { border-color: #0d6efd !important; box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15) !important; }
-    .hover-border-success:hover { border-color: #198754 !important; box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15) !important; }
-    .hover-border-warning:hover { border-color: #ffc107 !important; box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15) !important; }
-</style>
 {% endblock %}
 
 

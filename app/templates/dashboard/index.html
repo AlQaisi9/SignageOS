@@ -1,16 +1,12 @@
 {% extends "base.html" %}
+{% block page_key %}dashboardIndex{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dashboard-index.css') }}">{% endblock %}
+{% block page_scripts %}
+<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/pages/screen-actions.js') }}"></script>
+<script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/pages/dashboard-index.js') }}"></script>
+{% endblock %}
 
 {% block content %}
-<style>
-    /* Responsive & Visual Utilities */
-    .hover-lift { transition: transform 0.2s ease, box-shadow 0.2s ease; }
-    .hover-lift:hover { transform: translateY(-5px); box-shadow: 0 .5rem 1rem rgba(0,0,0,.15)!important; }
-    
-    @media (max-width: 576px) {
-        .mobile-w-100 { width: 100% !important; }
-        .mobile-mb-2 { margin-bottom: 0.5rem; }
-    }
-</style>
 
 <div class="container-fluid">
     
@@ -409,19 +405,6 @@
     </div>
 </div>
 
-<script nonce="{{ csp_nonce() }}">
-    // Live Clock
-    function updateClock() {
-        const now = new Date();
-        const timeString = now.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
-        const dateString = now.toLocaleDateString([], {weekday: 'long', month: 'short', day: 'numeric'});
-        
-        document.getElementById('clock').innerText = timeString;
-        document.getElementById('date').innerText = dateString;
-    }
-    setInterval(updateClock, 1000);
-    updateClock();
-</script>
 {% endblock %}
 
 
